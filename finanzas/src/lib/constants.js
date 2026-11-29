@@ -89,7 +89,7 @@ export const REPARTO_ACCOUNTS = [
   { id: 'bofa4962', label: 'BofA 4962', sec: 'sal' },
   { id: 'btc', label: 'Binance BTC', sec: 'ops' },
   { id: 'chase_ops', label: 'Chase · operación', sec: 'ops' },
-  { id: 'banesco', label: 'Banesco (Bs)', sec: 'ops' },
+  { id: 'banesco', label: 'Bolívares (Bs)', sec: 'ops' },
   { id: 'efectivo', label: 'Efectivo Tucacas', sec: 'ops' },
 ];
 

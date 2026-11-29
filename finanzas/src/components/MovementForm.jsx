@@ -329,7 +329,7 @@ export default function MovementForm({ editingMovement, onSubmit, onCancelEdit }
               </span>
             </div>
             <div className="field">
-              <label>Bs que dejo en Banesco para gastos</label>
+              <label>Bs que dejo en cuenta (Bs) para gastos</label>
               <input
                 type="number"
                 step="0.01"

@@ -71,7 +71,7 @@ function Steps({ method, asign, extra, bs }) {
   const hasBinanceMoves = (asign.usdt || 0) + (asign.sol || 0) + (asign.eth || 0) + (asign.btc || 0) > 0;
   return (
     <ol className="rep-steps">
-      {bs && bs.keepBs > 0 && <li>En Banesco quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs para gastos en Bs.</li>}
+      {bs && bs.keepBs > 0 && <li>Quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs en cuenta para gastos en Bs.</li>}
       {bs && bs.convBs > 0 && (
         <li>
           Cambia {bs.convBs.toLocaleString('es-VE')} Bs a USDT en Binance (te llegan unos {formatMoney(bs.usdtNet)}).
@@ -157,7 +157,7 @@ function PendingItem({ item, rates, onDone }) {
             <span className="rep-hint">{rates.paralelo ? `Paralelo ahora: ${rates.paralelo.toFixed(2)}` : 'Escríbela'}</span>
           </div>
           <div className="field">
-            <label>Bs usados o que dejo en Banesco</label>
+            <label>Bs usados o que dejo en cuenta (Bs)</label>
             <input type="number" min="0" step="0.01" value={keepBs} onChange={(e) => setKeepBs(e.target.value)} placeholder="0" />
           </div>
         </div>
@@ -165,9 +165,9 @@ function PendingItem({ item, rates, onDone }) {
       {needsRate && conv && (
         <div className={'rep-note ' + (conv.perdida >= 0.01 ? 'warn' : 'ok')}>
           {conv.bs.toLocaleString('es-VE')} Bs
-          {conv.keepBs > 0 ? ` (${conv.keepBs.toLocaleString('es-VE')} Bs en Banesco · quedan ${conv.convBs.toLocaleString('es-VE')} Bs para Binance)` : ''}.{' '}
+          {conv.keepBs > 0 ? ` (${conv.keepBs.toLocaleString('es-VE')} Bs en cuenta · quedan ${conv.convBs.toLocaleString('es-VE')} Bs para Binance)` : ''}.{' '}
           {conv.convBs <= 0
-            ? 'Todo se queda en Banesco, no hace falta cambiar a Binance.'
+            ? 'Todo se queda en cuenta (Bs), no hace falta cambiar a Binance.'
             : conv.perdida >= 0.01
               ? `Al cambiar los ${conv.convBs.toLocaleString('es-VE')} Bs se pierden ${formatMoney(conv.perdida)} (${conv.perdidaPct.toFixed(1)}%): se registra como gasto "Diferencia cambiaria" y en Binance se reparten ${formatMoney(conv.usdtNet)}.`
               : `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)}.`}
@@ -360,7 +360,7 @@ export default function Reparto() {
             </div>
           )}
           <p className="text-muted" style={{ fontSize: 12, marginBottom: 0 }}>
-            Los gastos de Movimientos se descuentan solos: Bs de Banesco, efectivo de Tucacas; Binance y Zelle de la sección según la
+            Los gastos de Movimientos se descuentan solos: Bs de Bolívares (Bs), efectivo de Tucacas; Binance y Zelle de la sección según la
             categoría (Mantenimiento/Reparaciones → mantenimiento, Intereses/Pago de préstamo → préstamo, "salario" → salario, lo
             demás → operación).
           </p>
@@ -370,7 +370,7 @@ export default function Reparto() {
       <form className="card" onSubmit={handleMove}>
         <div className="section-title">Moví plata entre cuentas</div>
         <p className="text-muted" style={{ fontSize: 13, marginTop: -6 }}>
-          Por ejemplo, lo que sobró de operación al préstamo, o de SOL a Banesco para pagar una reparación en Bs. Para cargar plata que ya tenías, elige "Saldo inicial / ajuste" como origen.
+          Por ejemplo, lo que sobró de operación al préstamo, o de SOL a Bolívares (Bs) para pagar una reparación en Bs. Para cargar plata que ya tenías, elige "Saldo inicial / ajuste" como origen.
         </p>
         <div className="form-grid">
           <div className="field">
