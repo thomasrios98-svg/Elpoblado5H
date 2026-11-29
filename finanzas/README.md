@@ -164,6 +164,22 @@ el 15 de diciembre de 2026, cuando termina su modificación, según `since` en `
 la rentabilidad de cada unidad.
 Los gastos **individuales** solo afectan a la unidad seleccionada.
 
+## Sincronización en tiempo real con Google Sheets
+
+Los movimientos (`movements`) se pueden sincronizar en tiempo real en ambos sentidos usando Google Apps Script (`google-apps-script/Code.gs`):
+
+- **Web → Google Sheet**: al agregar, editar o eliminar un movimiento en la app (incluido marcarlo como repartido en *Reparto*), `DataContext.jsx` envía un webhook `POST` (`src/lib/sheetsSync.js`) a la Web App de Apps Script.
+- **Google Sheet → Web**: los triggers instalables (`onEditTrigger` y `onChangeTrigger`) envían las altas, ediciones y eliminaciones de filas directo a la REST API de Firestore; la app web refleja los cambios al instante gracias a `onSnapshot`.
+
+Pasos rápidos de despliegue:
+1. Abre tu Google Sheet → **Extensiones → Apps Script**, pega `google-apps-script/Code.gs` y guarda.
+2. En **Implementar → Nueva implementación → Aplicación web**, elige **Ejecutar como: Yo** y **Quién tiene acceso: Cualquier persona**. Copia la URL `/exec`.
+3. Recarga el Google Sheet y ejecuta desde el menú **El Poblado 5H**:
+   - `1. Configurar hoja y columnas`
+   - `2. Activar sincronización automática`
+   - `3. Importar todo desde la web (Firestore → Sheet)`
+4. Pega la URL en `VITE_SHEETS_WEBHOOK_URL` dentro de `.env` (o en el panel **Google Sheets** de la vista **Movimientos**) y despliega con `npm run build && firebase deploy --only hosting`.
+
 ## Estado de esta entrega
 
 La app está desplegada y en uso real sobre el proyecto `elpoblado5h-finanzaz`:

@@ -1,0 +1,1245 @@
+/**
+ * El Poblado 5H · Finanzas — Sincronización bidireccional en tiempo real con Google Sheets
+ * =======================================================================================
+ * Dirección 1 (Web → Google Sheet):
+ *   La app web envía un webhook HTTP POST (`doPost`) cada vez que se agrega, edita o
+ *   elimina un movimiento (o al pulsar "Sincronizar todo").
+ *
+ * Dirección 2 (Google Sheet / Gemini → Web):
+ *   - Los triggers instalables (`onEditTrigger` y `onChangeTrigger`) sincronizan al
+ *     instante cualquier edición o eliminación manual hecha en Google Sheets.
+ *   - Además, el trigger programado cada 1 minuto (`pollSheetChangesTrigger`) detecta
+ *     filas agregadas, editadas o borradas por **Gemini** o APIs externas (ya que Google
+ *     Sheets no dispara `onEdit` para cambios hechos por Gemini/API) y las sincroniza
+ *     automáticamente con Firestore. Como la web escucha Firestore con `onSnapshot`,
+ *     los cambios aparecen en la web sin recargar.
+ */
+
+const CONFIG = {
+  FIREBASE_PROJECT_ID: 'elpoblado5h-finanzaz',
+  COLLECTION: 'movements',
+  SHEET_NAME: 'Movimientos',
+  STATE_SHEET_NAME: '_SyncState',
+  // Opcional: si escribes una clave aquí (ej. 'mi-clave-secreta-5h'), pon la misma
+  // en VITE_SHEETS_WEBHOOK_SECRET (o en el panel de configuración de la web).
+  // Déjalo vacío '' si no deseas requerir token en el webhook.
+  WEBHOOK_SECRET: '',
+};
+
+const HEADERS = [
+  'ID',
+  'Fecha',
+  'Tipo',
+  'Unidad',
+  'Categoría',
+  'Alcance',
+  'Método de pago',
+  'Monto (USD)',
+  'Descripción',
+  'Nota',
+  'Repartido',
+  'Estado sincronización',
+];
+
+const COL = {
+  ID: 1,
+  DATE: 2,
+  TYPE: 3,
+  UNIT: 4,
+  CATEGORY: 5,
+  SCOPE: 6,
+  METHOD: 7,
+  AMOUNT: 8,
+  DESCRIPTION: 9,
+  NOTE: 10,
+  REPARTIDO: 11,
+  STATUS: 12,
+};
+
+const UNITS = [
+  { id: 'apto5h', label: 'Apto 5H' },
+  { id: 'kichi', label: 'Kichi' },
+  { id: 'yamaha', label: 'Yamaha' },
+  { id: 'lukisea', label: 'Luki Sea' },
+];
+
+const PAYMENT_METHODS = [
+  { id: 'pago_movil', label: 'Pago Móvil' },
+  { id: 'zelle', label: 'Zelle' },
+  { id: 'binance', label: 'Binance Pay (USDT)' },
+  { id: 'tarjeta', label: 'Tarjeta internacional' },
+  { id: 'efectivo', label: 'Efectivo' },
+];
+
+const EXPENSE_CATEGORIES = [
+  'Mantenimiento',
+  'Servicios (luz/agua/gas)',
+  'Internet/Cable',
+  'Limpieza',
+  'Insumos',
+  'Personal',
+  'Comisiones',
+  'Impuestos',
+  'Seguros',
+  'Marketing',
+  'Reparaciones',
+  'Marina/Muelle',
+  'Gasolina',
+  'Intereses',
+  'Pago de préstamo',
+  'Diferencia cambiaria',
+  'Otros',
+];
+
+const UNIT_LABEL_BY_ID = {};
+UNITS.forEach(function (u) {
+  UNIT_LABEL_BY_ID[u.id] = u.label;
+});
+
+const METHOD_LABEL_BY_ID = {};
+PAYMENT_METHODS.forEach(function (m) {
+  METHOD_LABEL_BY_ID[m.id] = m.label;
+});
+
+const FIRESTORE_BASE =
+  'https://firestore.googleapis.com/v1/projects/' +
+  CONFIG.FIREBASE_PROJECT_ID +
+  '/databases/(default)/documents/' +
+  CONFIG.COLLECTION;
+
+/* ========================================================================== *
+ *  MENÚ Y CONFIGURACIÓN INICIAL EN GOOGLE SHEETS                             *
+ * ========================================================================== */
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('El Poblado 5H')
+    .addItem('1. Configurar hoja y columnas', 'setupSheet')
+    .addItem('2. Activar sincronización automática', 'installTriggers')
+    .addSeparator()
+    .addItem('3. Importar todo desde la web (Firestore → Sheet)', 'syncFromFirestore')
+    .addItem('4. Sincronizar pendientes ahora (Sheet → Firestore)', 'syncPendingNow')
+    .addItem('5. Re-enviar todo a la web (Sheet → Firestore)', 'pushAllSheetToFirestore')
+    .addSeparator()
+    .addItem('Desactivar sincronización automática', 'removeTriggers')
+    .addToUi();
+}
+
+function setupSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getOrCreateMovementsSheet_(ss);
+  getOrCreateStateSheet_(ss);
+  applySheetFormatting_(sheet);
+  SpreadsheetApp.getUi().alert(
+    'Hoja lista',
+    'Se configuraron las columnas, formatos y listas desplegables en "' + CONFIG.SHEET_NAME + '".',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+/**
+ * Instala:
+ * - onEditTrigger (ediciones manuales al instante)
+ * - onChangeTrigger (eliminaciones/inserciones de filas al instante)
+ * - pollSheetChangesTrigger (cada 1 minuto: detecta filas agregadas/editadas/borradas por Gemini o API)
+ */
+function installTriggers() {
+  removeTriggers_(true);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  ScriptApp.newTrigger('onEditTrigger').forSpreadsheet(ss).onEdit().create();
+  ScriptApp.newTrigger('onChangeTrigger').forSpreadsheet(ss).onChange().create();
+  ScriptApp.newTrigger('pollSheetChangesTrigger').timeBased().everyMinutes(1).create();
+
+  // Inicializa hashes de filas ya sincronizadas y empuja cualquier fila pendiente (ej. creada por Gemini)
+  const sheet = getOrCreateMovementsSheet_(ss);
+  const synced = syncPendingRowsInternal_(ss, sheet);
+
+  SpreadsheetApp.getUi().alert(
+    'Sincronización activada',
+    'Quedaron instalados los triggers de edición, eliminación y detección automática cada 1 minuto (para cambios hechos por Gemini).\n' +
+      (synced > 0 ? 'Además se sincronizaron ' + synced + ' fila(s) pendiente(s) ahora mismo.' : 'Todas las filas están al día.'),
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function removeTriggers() {
+  removeTriggers_(false);
+}
+
+function removeTriggers_(silent) {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(function (t) {
+    const fn = t.getHandlerFunction();
+    if (fn === 'onEditTrigger' || fn === 'onChangeTrigger' || fn === 'pollSheetChangesTrigger') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  if (!silent) {
+    SpreadsheetApp.getUi().alert('Triggers desactivados.');
+  }
+}
+
+/* ========================================================================== *
+ *  WEB APP ENDPOINTS (Web → Google Sheet)                                    *
+ * ========================================================================== */
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    if (!verifySecret_(params.secret || '')) {
+      return jsonResponse_({ ok: false, error: 'Token secreto inválido.' });
+    }
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getOrCreateMovementsSheet_(ss);
+    const count = Math.max(0, sheet.getLastRow() - 1);
+    return jsonResponse_({
+      ok: true,
+      service: 'elpoblado5h-finanzas-sheets-sync',
+      sheet: CONFIG.SHEET_NAME,
+      rows: count,
+    });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: String(err) });
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getDocumentLock();
+  try {
+    lock.waitLock(15000);
+    const raw = (e && e.postData && e.postData.contents) || '{}';
+    const body = JSON.parse(raw);
+
+    if (!verifySecret_(body.secret || '')) {
+      return jsonResponse_({ ok: false, error: 'Token secreto inválido.' });
+    }
+
+    const action = body.action || '';
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getOrCreateMovementsSheet_(ss);
+
+    if (action === 'ping') {
+      return jsonResponse_({
+        ok: true,
+        sheet: CONFIG.SHEET_NAME,
+        rows: Math.max(0, sheet.getLastRow() - 1),
+      });
+    }
+
+    if (action === 'upsert') {
+      if (!body.movement || !body.movement.id) {
+        return jsonResponse_({ ok: false, error: 'Falta movement.id.' });
+      }
+      markWebhookWrite_();
+      const result = upsertMovementRow_(ss, sheet, body.movement, 'Web');
+      return jsonResponse_({ ok: true, id: body.movement.id, result: result });
+    }
+
+    if (action === 'delete') {
+      if (!body.id) {
+        return jsonResponse_({ ok: false, error: 'Falta id para eliminar.' });
+      }
+      markWebhookWrite_();
+      const deleted = deleteMovementRow_(ss, sheet, String(body.id));
+      return jsonResponse_({ ok: true, id: String(body.id), deleted: deleted });
+    }
+
+    if (action === 'syncAll') {
+      const movements = Array.isArray(body.movements) ? body.movements : [];
+      markWebhookWrite_();
+      const written = replaceAllRows_(ss, sheet, movements, 'Web');
+      return jsonResponse_({ ok: true, count: written });
+    }
+
+    return jsonResponse_({ ok: false, error: 'Acción no reconocida: ' + action });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (_e) {
+      // ignore
+    }
+  }
+}
+
+/* ========================================================================== *
+ *  TRIGGERS (Google Sheet / Gemini → Firestore → Web en tiempo real)         *
+ * ========================================================================== */
+
+function onEditTrigger(e) {
+  if (!e || !e.range) return;
+  const sheet = e.range.getSheet();
+  if (sheet.getName() !== CONFIG.SHEET_NAME) return;
+
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(15000)) return;
+
+  try {
+    const ss = sheet.getParent();
+    const startRow = Math.max(2, e.range.getRow());
+    const endRow = e.range.getLastRow();
+    if (endRow < 2) return;
+
+    if (e.range.getColumn() === COL.STATUS && e.range.getNumColumns() === 1) {
+      return;
+    }
+
+    const tz = ss.getSpreadsheetTimeZone();
+    const numRows = endRow - startRow + 1;
+    const rows = sheet.getRange(startRow, 1, numRows, HEADERS.length).getValues();
+    const stateMap = readStateMap_(ss);
+
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = startRow + i;
+      syncSingleSheetRow_(sheet, rowNum, rows[i], tz, stateMap);
+    }
+
+    reconcileDeletedIds_(ss, sheet, stateMap, tz);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function onChangeTrigger(e) {
+  if (!e) return;
+  if (wasRecentWebhookWrite_()) return;
+
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(15000)) return;
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
+    if (!sheet) return;
+    syncPendingRowsInternal_(ss, sheet);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Trigger cada 1 minuto: detecta automáticamente cualquier fila agregada,
+ * editada o eliminada por Gemini o APIs externas (que no disparan `onEdit`).
+ */
+function pollSheetChangesTrigger() {
+  if (wasRecentWebhookWrite_()) return;
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(10000)) return;
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
+    if (!sheet) return;
+    syncPendingRowsInternal_(ss, sheet);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Revisa en memoria todas las filas del Sheet contra `_SyncState`.
+ * Solo llama a Firestore para filas nuevas (sin ID), modificadas (hash distinto),
+ * pendientes (sin marca `✓ Sync`) o eliminadas.
+ */
+function syncPendingRowsInternal_(ss, sheet) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const stateMap = readStateMap_(ss);
+  const lastRow = sheet.getLastRow();
+  let syncedCount = 0;
+  let stateChanged = false;
+
+  const currentIds = {};
+  const nextStateRows = [];
+
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = i + 2;
+      const row = rows[i];
+      const id = String(row[COL.ID - 1] || '').trim();
+      const hasData = rowHasAnyData_(row);
+      const status = String(row[COL.STATUS - 1] || '').trim();
+
+      if (!hasData) {
+        if (id) {
+          firestoreDelete_(id);
+          sheet.getRange(rowNum, COL.ID).clearContent();
+          sheet.getRange(rowNum, COL.STATUS).clearContent();
+          stateChanged = true;
+        }
+        continue;
+      }
+
+      const fp = rowFingerprint_(row, tz);
+      const isAlreadySynced = Boolean(id && id in stateMap && stateMap[id] === fp && status.indexOf('✓ Sync') === 0);
+      // Si ya tenía ID y marca ✓ Sync pero `_SyncState` aún no guardaba fingerprint (migración v1→v2), solo registramos el hash sin re-subir
+      const isLegacyUntracked = Boolean(id && id in stateMap && !stateMap[id] && status.indexOf('✓ Sync') === 0);
+
+      if (isAlreadySynced) {
+        currentIds[id] = true;
+        nextStateRows.push([id, fp]);
+        continue;
+      }
+
+      if (isLegacyUntracked) {
+        currentIds[id] = true;
+        nextStateRows.push([id, fp]);
+        stateChanged = true;
+        continue;
+      }
+
+      const result = syncSingleSheetRow_(sheet, rowNum, row, tz, stateMap);
+      if (result.ok && result.id) {
+        syncedCount++;
+        stateChanged = true;
+        currentIds[result.id] = true;
+        nextStateRows.push([result.id, result.fingerprint]);
+      } else if (id) {
+        currentIds[id] = true;
+        nextStateRows.push([id, stateMap[id] || '']);
+      }
+    }
+  }
+
+  // Detectar IDs que estaban sincronizados y ya fueron eliminados del Sheet
+  const knownIds = Object.keys(stateMap);
+  for (let k = 0; k < knownIds.length; k++) {
+    const oldId = knownIds[k];
+    if (oldId && !currentIds[oldId]) {
+      firestoreDelete_(oldId);
+      stateChanged = true;
+    }
+  }
+
+  if (stateChanged || nextStateRows.length !== knownIds.length) {
+    saveStateRows_(ss, nextStateRows);
+  }
+
+  return syncedCount;
+}
+
+/* ========================================================================== *
+ *  SINCRONIZACIÓN MANUAL DESDE EL MENÚ DEL SHEET                             *
+ * ========================================================================== */
+
+function syncPendingNow() {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getOrCreateMovementsSheet_(ss);
+    const synced = syncPendingRowsInternal_(ss, sheet);
+    try {
+      SpreadsheetApp.getUi().alert(
+        'Sincronización lista',
+        synced > 0
+          ? 'Se sincronizaron ' + synced + ' fila(s) pendiente(s) o editada(s) hacia la web.'
+          : 'No había cambios pendientes; todo estaba al día.',
+        SpreadsheetApp.getUi().ButtonSet.OK
+      );
+    } catch (_e) {
+      // ignore
+    }
+    return synced;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function syncFromFirestore() {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getOrCreateMovementsSheet_(ss);
+    const movements = firestoreListAll_();
+    markWebhookWrite_();
+    const count = replaceAllRows_(ss, sheet, movements, 'Firestore');
+    try {
+      SpreadsheetApp.getUi().alert(
+        'Importación completa',
+        'Se importaron ' + count + ' movimiento(s) desde Firestore.',
+        SpreadsheetApp.getUi().ButtonSet.OK
+      );
+    } catch (_e) {
+      // ignore
+    }
+    return count;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function pushAllSheetToFirestore() {
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = getOrCreateMovementsSheet_(ss);
+    const lastRow = sheet.getLastRow();
+    let synced = 0;
+    let skipped = 0;
+
+    if (lastRow >= 2) {
+      const tz = ss.getSpreadsheetTimeZone();
+      const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+      const stateMap = readStateMap_(ss);
+      for (let i = 0; i < rows.length; i++) {
+        if (!rowHasAnyData_(rows[i])) continue;
+        const res = syncSingleSheetRow_(sheet, i + 2, rows[i], tz, stateMap);
+        if (res.ok) synced++;
+        else skipped++;
+      }
+      reconcileDeletedIds_(ss, sheet, stateMap, tz);
+    }
+
+    try {
+      SpreadsheetApp.getUi().alert(
+        'Envío terminado',
+        'Sincronizados: ' + synced + '\nIncompletos o con error (revisa columna L): ' + skipped,
+        SpreadsheetApp.getUi().ButtonSet.OK
+      );
+    } catch (_e) {
+      // ignore
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ========================================================================== *
+ *  LÓGICA DE FILA INDIVIDUAL (Sheet → Firestore)                             *
+ * ========================================================================== */
+
+function syncSingleSheetRow_(sheet, rowNum, row, tz, stateMap) {
+  const existingId = String(row[COL.ID - 1] || '').trim();
+  const hasData = rowHasAnyData_(row);
+
+  if (!hasData) {
+    if (existingId) {
+      firestoreDelete_(existingId);
+      sheet.getRange(rowNum, COL.ID).clearContent();
+      sheet.getRange(rowNum, COL.STATUS).clearContent();
+      delete stateMap[existingId];
+    } else if (row[COL.STATUS - 1]) {
+      sheet.getRange(rowNum, COL.STATUS).clearContent();
+    }
+    return { ok: false };
+  }
+
+  const parsed = parseRowToMovement_(row, tz);
+  if (parsed.error) {
+    sheet.getRange(rowNum, COL.STATUS).setValue(parsed.error);
+    return { ok: false };
+  }
+
+  const mv = parsed.movement;
+  const isNew = !existingId || !(existingId in stateMap);
+  const docId = existingId || generateId_();
+
+  const res = firestorePatch_(docId, mv, isNew);
+  if (!res.ok) {
+    sheet.getRange(rowNum, COL.STATUS).setValue('⚠ Error Firestore: ' + res.error);
+    return { ok: false };
+  }
+
+  const normalizedRow = row.slice();
+  if (!existingId) {
+    sheet.getRange(rowNum, COL.ID).setValue(docId);
+    normalizedRow[COL.ID - 1] = docId;
+  }
+  if (parsed.autoDescription) {
+    sheet.getRange(rowNum, COL.DESCRIPTION).setValue(mv.description);
+    normalizedRow[COL.DESCRIPTION - 1] = mv.description;
+  }
+  if (mv.type === 'income') {
+    if (row[COL.CATEGORY - 1]) {
+      sheet.getRange(rowNum, COL.CATEGORY).clearContent();
+      normalizedRow[COL.CATEGORY - 1] = '';
+    }
+    if (row[COL.SCOPE - 1]) {
+      sheet.getRange(rowNum, COL.SCOPE).clearContent();
+      normalizedRow[COL.SCOPE - 1] = '';
+    }
+  } else {
+    if (parsed.autoScope) {
+      const scopeLabel = mv.scope === 'general' ? 'General' : 'Individual';
+      sheet.getRange(rowNum, COL.SCOPE).setValue(scopeLabel);
+      normalizedRow[COL.SCOPE - 1] = scopeLabel;
+    }
+    if (mv.scope === 'general' && row[COL.UNIT - 1]) {
+      sheet.getRange(rowNum, COL.UNIT).clearContent();
+      normalizedRow[COL.UNIT - 1] = '';
+    }
+  }
+
+  sheet.getRange(rowNum, COL.STATUS).setValue(statusStamp_('Sheet', tz));
+  const fp = movementFingerprint_(mv);
+  stateMap[docId] = fp;
+  return { ok: true, id: docId, fingerprint: fp };
+}
+
+function parseRowToMovement_(row, tz) {
+  const missing = [];
+
+  const date = parseDateValue_(row[COL.DATE - 1], tz);
+  if (!date) missing.push('Fecha (YYYY-MM-DD)');
+
+  const type = parseType_(row[COL.TYPE - 1]);
+  if (!type) missing.push('Tipo (Ingreso/Gasto)');
+
+  const method = parseMethod_(row[COL.METHOD - 1]);
+  if (!method) missing.push('Método de pago');
+
+  const amount = parseAmount_(row[COL.AMOUNT - 1]);
+  if (!(amount > 0)) missing.push('Monto > 0');
+
+  let unit = parseUnit_(row[COL.UNIT - 1]);
+  let category = parseCategory_(row[COL.CATEGORY - 1]);
+  let scope = parseScope_(row[COL.SCOPE - 1]);
+  let description = String(row[COL.DESCRIPTION - 1] || '').trim();
+  const noteRaw = String(row[COL.NOTE - 1] || '').trim();
+  const note = noteRaw || null;
+  const repartido = parseBoolean_(row[COL.REPARTIDO - 1]);
+
+  let autoDescription = false;
+  let autoScope = false;
+
+  if (type === 'income') {
+    if (!unit) missing.push('Unidad');
+    category = null;
+    scope = null;
+    if (!description && unit) {
+      description = 'Alquiler ' + (UNIT_LABEL_BY_ID[unit] || unit);
+      autoDescription = true;
+    }
+  } else if (type === 'expense') {
+    if (!scope) {
+      scope = unit ? 'individual' : 'general';
+      autoScope = true;
+    }
+    if (scope === 'individual' && !unit) {
+      missing.push('Unidad (gasto individual)');
+    }
+    if (scope === 'general') {
+      unit = null;
+    }
+    if (!category) missing.push('Categoría');
+    if (!description) missing.push('Descripción');
+  } else if (!description) {
+    missing.push('Descripción');
+  }
+
+  if (missing.length > 0) {
+    return { error: '⏳ Faltan datos: ' + missing.join(', ') };
+  }
+
+  return {
+    movement: {
+      date: date,
+      type: type,
+      unit: unit || null,
+      category: category || null,
+      scope: scope || null,
+      method: method,
+      amount: amount,
+      description: description,
+      note: note,
+      repartido: repartido,
+    },
+    autoDescription: autoDescription,
+    autoScope: autoScope,
+  };
+}
+
+/* ========================================================================== *
+ *  ESCRITURA EN GOOGLE SHEET (Web / Firestore → Sheet)                       *
+ * ========================================================================== */
+
+function movementToRow_(mv, source, tz) {
+  return [
+    String(mv.id || ''),
+    String(mv.date || ''),
+    mv.type === 'income' ? 'Ingreso' : 'Gasto',
+    mv.unit ? UNIT_LABEL_BY_ID[mv.unit] || mv.unit : '',
+    mv.category || '',
+    mv.scope === 'general' ? 'General' : mv.scope === 'individual' ? 'Individual' : '',
+    METHOD_LABEL_BY_ID[mv.method] || mv.method || '',
+    Number(mv.amount || 0),
+    mv.description || '',
+    mv.note || '',
+    mv.repartido ? 'Sí' : 'No',
+    statusStamp_(source, tz),
+  ];
+}
+
+function upsertMovementRow_(ss, sheet, mv, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const rowValues = movementToRow_(mv, source, tz);
+  const existingRow = findRowById_(sheet, String(mv.id));
+
+  if (existingRow > 1) {
+    sheet.getRange(existingRow, 1, 1, HEADERS.length).setValues([rowValues]);
+    formatSingleDataRow_(sheet, existingRow);
+    const stateMap = readStateMap_(ss);
+    stateMap[String(mv.id)] = movementFingerprint_(mv);
+    saveStateMap_(ss, stateMap);
+    return 'updated';
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    sheet.getRange(2, 1, 1, HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.insertRowBefore(2);
+    sheet.getRange(2, 1, 1, HEADERS.length).setValues([rowValues]);
+  }
+  formatSingleDataRow_(sheet, 2);
+  const stateMap = readStateMap_(ss);
+  stateMap[String(mv.id)] = movementFingerprint_(mv);
+  saveStateMap_(ss, stateMap);
+  return 'inserted';
+}
+
+function deleteMovementRow_(ss, sheet, id) {
+  const existingRow = findRowById_(sheet, id);
+  const stateMap = readStateMap_(ss);
+  delete stateMap[id];
+  saveStateMap_(ss, stateMap);
+
+  if (existingRow > 1) {
+    sheet.deleteRow(existingRow);
+    return true;
+  }
+  return false;
+}
+
+function replaceAllRows_(ss, sheet, movements, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sorted = movements.slice().sort(function (a, b) {
+    return String(b.date || '').localeCompare(String(a.date || ''));
+  });
+
+  const rows = sorted.map(function (mv) {
+    return movementToRow_(mv, source, tz);
+  });
+
+  const stateRows = sorted
+    .filter(function (mv) {
+      return Boolean(mv && mv.id);
+    })
+    .map(function (mv) {
+      return [String(mv.id), movementFingerprint_(mv)];
+    });
+  saveStateRows_(ss, stateRows);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, HEADERS.length).clearContent();
+  }
+
+  if (rows.length > 0) {
+    const neededRows = rows.length + 1;
+    if (neededRows > sheet.getMaxRows()) {
+      sheet.insertRowsAfter(sheet.getMaxRows(), neededRows - sheet.getMaxRows());
+    }
+    sheet.getRange(2, 1, rows.length, HEADERS.length).setValues(rows);
+  }
+
+  applySheetFormatting_(sheet);
+  return rows.length;
+}
+
+/* ========================================================================== *
+ *  FIRESTORE REST API                                                        *
+ * ========================================================================== */
+
+function firestoreListAll_() {
+  const all = [];
+  let pageToken = '';
+
+  do {
+    let url = FIRESTORE_BASE + '?pageSize=300';
+    if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+
+    const res = UrlFetchApp.fetch(url, {
+      method: 'get',
+      muteHttpExceptions: true,
+    });
+    const code = res.getResponseCode();
+    if (code < 200 || code >= 300) {
+      throw new Error('Firestore GET falló (' + code + '): ' + res.getContentText());
+    }
+
+    const data = JSON.parse(res.getContentText() || '{}');
+    const docs = data.documents || [];
+    for (let i = 0; i < docs.length; i++) {
+      all.push(decodeFirestoreDoc_(docs[i]));
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+
+  return all;
+}
+
+function firestorePatch_(docId, mv, isNew) {
+  const nowIso = new Date().toISOString();
+  const fields = {
+    date: { stringValue: mv.date },
+    type: { stringValue: mv.type },
+    unit: mv.unit ? { stringValue: mv.unit } : { nullValue: null },
+    category: mv.category ? { stringValue: mv.category } : { nullValue: null },
+    scope: mv.scope ? { stringValue: mv.scope } : { nullValue: null },
+    method: { stringValue: mv.method },
+    amount: { doubleValue: Number(mv.amount) },
+    description: { stringValue: mv.description },
+    note: mv.note ? { stringValue: mv.note } : { nullValue: null },
+    repartido: { booleanValue: Boolean(mv.repartido) },
+    updatedAt: { timestampValue: nowIso },
+  };
+
+  const maskPaths = [
+    'date',
+    'type',
+    'unit',
+    'category',
+    'scope',
+    'method',
+    'amount',
+    'description',
+    'note',
+    'repartido',
+    'updatedAt',
+  ];
+
+  if (isNew) {
+    fields.clientCreatedAt = { integerValue: String(Date.now()) };
+    fields.createdAt = { timestampValue: nowIso };
+    maskPaths.push('clientCreatedAt', 'createdAt');
+  }
+
+  const query = maskPaths
+    .map(function (p) {
+      return 'updateMask.fieldPaths=' + encodeURIComponent(p);
+    })
+    .join('&');
+
+  const url = FIRESTORE_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const res = UrlFetchApp.fetch(url, {
+    method: 'patch',
+    contentType: 'application/json',
+    payload: JSON.stringify({ fields: fields }),
+    muteHttpExceptions: true,
+  });
+
+  const code = res.getResponseCode();
+  if (code >= 200 && code < 300) {
+    return { ok: true };
+  }
+  return { ok: false, error: 'HTTP ' + code + ' ' + res.getContentText().slice(0, 140) };
+}
+
+function firestoreDelete_(docId) {
+  const url = FIRESTORE_BASE + '/' + encodeURIComponent(docId);
+  const res = UrlFetchApp.fetch(url, {
+    method: 'delete',
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  return (code >= 200 && code < 300) || code === 404;
+}
+
+function decodeFirestoreDoc_(doc) {
+  const name = doc.name || '';
+  const id = name.split('/').pop();
+  const f = doc.fields || {};
+  return {
+    id: id,
+    date: decodeValue_(f.date) || '',
+    type: decodeValue_(f.type) || 'expense',
+    unit: decodeValue_(f.unit),
+    category: decodeValue_(f.category),
+    scope: decodeValue_(f.scope),
+    method: decodeValue_(f.method) || '',
+    amount: Number(decodeValue_(f.amount) || 0),
+    description: decodeValue_(f.description) || '',
+    note: decodeValue_(f.note),
+    repartido: Boolean(decodeValue_(f.repartido)),
+  };
+}
+
+function decodeValue_(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('nullValue' in v) return null;
+  return null;
+}
+
+/* ========================================================================== *
+ *  ESTADO DE SINCRONIZACIÓN Y DETECCIÓN DE CAMBIOS (_SyncState)              *
+ * ========================================================================== */
+
+function movementFingerprint_(mv) {
+  return [
+    String(mv.date || ''),
+    mv.type === 'income' ? 'income' : 'expense',
+    String(mv.unit || ''),
+    String(mv.category || ''),
+    String(mv.scope || ''),
+    String(mv.method || ''),
+    Number(Number(mv.amount || 0).toFixed(2)).toFixed(2),
+    String(mv.description || '').trim(),
+    String(mv.note || '').trim(),
+    mv.repartido ? '1' : '0',
+  ].join('|');
+}
+
+function rowFingerprint_(row, tz) {
+  const parsed = parseRowToMovement_(row, tz);
+  if (!parsed.error && parsed.movement) {
+    return movementFingerprint_(parsed.movement);
+  }
+  return '';
+}
+
+function reconcileDeletedIds_(ss, sheet, stateMap, tz) {
+  const currentIds = readSheetIds_(sheet);
+  const currentSet = {};
+  currentIds.forEach(function (id) {
+    currentSet[id] = true;
+  });
+
+  const knownIds = Object.keys(stateMap);
+  for (let i = 0; i < knownIds.length; i++) {
+    const id = knownIds[i];
+    if (id && !currentSet[id]) {
+      firestoreDelete_(id);
+      delete stateMap[id];
+    }
+  }
+
+  // Guarda el mapa actualizado con los IDs presentes
+  const nextRows = currentIds.map(function (id) {
+    return [id, stateMap[id] || ''];
+  });
+  saveStateRows_(ss, nextRows);
+}
+
+function getOrCreateStateSheet_(ss) {
+  let state = ss.getSheetByName(CONFIG.STATE_SHEET_NAME);
+  if (!state) {
+    state = ss.insertSheet(CONFIG.STATE_SHEET_NAME);
+    state.getRange(1, 1, 1, 2).setValues([['synced_id', 'fingerprint']]);
+    state.hideSheet();
+  } else if (!state.getRange(1, 2).getValue()) {
+    state.getRange(1, 1, 1, 2).setValues([['synced_id', 'fingerprint']]);
+  }
+  return state;
+}
+
+function readStateMap_(ss) {
+  const state = getOrCreateStateSheet_(ss);
+  const lastRow = state.getLastRow();
+  const map = {};
+  if (lastRow < 2) return map;
+  const vals = state.getRange(2, 1, lastRow - 1, 2).getValues();
+  for (let i = 0; i < vals.length; i++) {
+    const id = String(vals[i][0] || '').trim();
+    if (id) map[id] = String(vals[i][1] || '');
+  }
+  return map;
+}
+
+function saveStateMap_(ss, map) {
+  const rows = Object.keys(map).map(function (id) {
+    return [id, String(map[id] || '')];
+  });
+  saveStateRows_(ss, rows);
+}
+
+function saveStateRows_(ss, rows) {
+  const state = getOrCreateStateSheet_(ss);
+  const unique = [];
+  const seen = {};
+  for (let i = 0; i < rows.length; i++) {
+    const id = String(rows[i][0] || '').trim();
+    if (id && !seen[id]) {
+      seen[id] = true;
+      unique.push([id, String(rows[i][1] || '')]);
+    }
+  }
+
+  const lastRow = state.getLastRow();
+  if (lastRow > 1) {
+    state.getRange(2, 1, lastRow - 1, 2).clearContent();
+  }
+  if (unique.length > 0) {
+    const needed = unique.length + 1;
+    if (needed > state.getMaxRows()) {
+      state.insertRowsAfter(state.getMaxRows(), needed - state.getMaxRows());
+    }
+    state.getRange(2, 1, unique.length, 2).setValues(unique);
+  }
+}
+
+/* ========================================================================== *
+ *  HOJA, FORMATO Y VALIDACIONES                                              *
+ * ========================================================================== */
+
+function getOrCreateMovementsSheet_(ss) {
+  let sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(CONFIG.SHEET_NAME);
+  }
+  const firstCell = String(sheet.getRange(1, 1).getValue() || '').trim();
+  if (firstCell !== HEADERS[0]) {
+    sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
+    applySheetFormatting_(sheet);
+  }
+  return sheet;
+}
+
+function applySheetFormatting_(sheet) {
+  sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
+  const headerRange = sheet.getRange(1, 1, 1, HEADERS.length);
+  headerRange
+    .setFontWeight('bold')
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle');
+  sheet.setFrozenRows(1);
+
+  const widths = [170, 105, 90, 110, 180, 100, 165, 115, 280, 240, 85, 220];
+  widths.forEach(function (w, idx) {
+    sheet.setColumnWidth(idx + 1, w);
+  });
+
+  const dataRowCount = Math.max(1, sheet.getMaxRows() - 1);
+  applyDataFormattingAndValidations_(sheet, 2, dataRowCount);
+}
+
+function formatSingleDataRow_(sheet, rowNum) {
+  applyDataFormattingAndValidations_(sheet, rowNum, 1);
+}
+
+function applyDataFormattingAndValidations_(sheet, startRow, numRows) {
+  const fullRange = sheet.getRange(startRow, 1, numRows, HEADERS.length);
+  fullRange.setBackground(null).setFontWeight('normal').setFontColor('#1b2436');
+
+  sheet.getRange(startRow, COL.ID, numRows, 1).setFontColor('#6b7688').setNumberFormat('@');
+  sheet.getRange(startRow, COL.DATE, numRows, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(startRow, COL.AMOUNT, numRows, 1).setNumberFormat('#,##0.00');
+  sheet.getRange(startRow, COL.STATUS, numRows, 1).setFontColor('#6b7688');
+
+  const dvType = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['Ingreso', 'Gasto'], true)
+    .setAllowInvalid(true)
+    .build();
+  const dvUnit = SpreadsheetApp.newDataValidation()
+    .requireValueInList(
+      UNITS.map(function (u) {
+        return u.label;
+      }),
+      true
+    )
+    .setAllowInvalid(true)
+    .build();
+  const dvCategory = SpreadsheetApp.newDataValidation()
+    .requireValueInList(EXPENSE_CATEGORIES, true)
+    .setAllowInvalid(true)
+    .build();
+  const dvScope = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['Individual', 'General'], true)
+    .setAllowInvalid(true)
+    .build();
+  const dvMethod = SpreadsheetApp.newDataValidation()
+    .requireValueInList(
+      PAYMENT_METHODS.map(function (m) {
+        return m.label;
+      }),
+      true
+    )
+    .setAllowInvalid(true)
+    .build();
+  const dvRepartido = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['Sí', 'No'], true)
+    .setAllowInvalid(true)
+    .build();
+
+  sheet.getRange(startRow, COL.TYPE, numRows, 1).setDataValidation(dvType);
+  sheet.getRange(startRow, COL.UNIT, numRows, 1).setDataValidation(dvUnit);
+  sheet.getRange(startRow, COL.CATEGORY, numRows, 1).setDataValidation(dvCategory);
+  sheet.getRange(startRow, COL.SCOPE, numRows, 1).setDataValidation(dvScope);
+  sheet.getRange(startRow, COL.METHOD, numRows, 1).setDataValidation(dvMethod);
+  sheet.getRange(startRow, COL.REPARTIDO, numRows, 1).setDataValidation(dvRepartido);
+}
+
+/* ========================================================================== *
+ *  UTILIDADES Y PARSERS                                                      *
+ * ========================================================================== */
+
+function findRowById_(sheet, id) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return -1;
+  const ids = sheet.getRange(2, COL.ID, lastRow - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (String(ids[i][0] || '').trim() === id) return i + 2;
+  }
+  return -1;
+}
+
+function readSheetIds_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const vals = sheet.getRange(2, COL.ID, lastRow - 1, 1).getValues();
+  return vals
+    .map(function (r) {
+      return String(r[0] || '').trim();
+    })
+    .filter(Boolean);
+}
+
+function rowHasAnyData_(row) {
+  for (let c = COL.DATE - 1; c <= COL.NOTE - 1; c++) {
+    const v = row[c];
+    if (v !== null && v !== undefined && String(v).trim() !== '') return true;
+  }
+  return false;
+}
+
+function norm_(val) {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function parseDateValue_(val, tz) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const dd = ('0' + dmy[1]).slice(-2);
+    const mm = ('0' + dmy[2]).slice(-2);
+    return dmy[3] + '-' + mm + '-' + dd;
+  }
+  return '';
+}
+
+function parseType_(val) {
+  const n = norm_(val);
+  if (n === 'ingreso' || n === 'income' || n === 'ingresos') return 'income';
+  if (n === 'gasto' || n === 'expense' || n === 'egreso' || n === 'gastos') return 'expense';
+  return '';
+}
+
+function parseUnit_(val) {
+  const n = norm_(val).replace(/\s+/g, '');
+  if (!n) return '';
+  for (let i = 0; i < UNITS.length; i++) {
+    if (n === norm_(UNITS[i].id) || n === norm_(UNITS[i].label).replace(/\s+/g, '')) {
+      return UNITS[i].id;
+    }
+  }
+  return '';
+}
+
+function parseMethod_(val) {
+  const n = norm_(val);
+  if (!n) return '';
+  for (let i = 0; i < PAYMENT_METHODS.length; i++) {
+    const m = PAYMENT_METHODS[i];
+    if (n === norm_(m.id) || n === norm_(m.label)) return m.id;
+  }
+  if (n.indexOf('pago') !== -1 || n === 'bs' || n === 'bolivares') return 'pago_movil';
+  if (n.indexOf('binance') !== -1 || n.indexOf('usdt') !== -1) return 'binance';
+  if (n.indexOf('tarjeta') !== -1) return 'tarjeta';
+  if (n.indexOf('zelle') !== -1) return 'zelle';
+  if (n.indexOf('efectivo') !== -1 || n === 'cash') return 'efectivo';
+  return '';
+}
+
+function parseScope_(val) {
+  const n = norm_(val);
+  if (!n) return '';
+  if (n === 'individual' || n === 'unidad') return 'individual';
+  if (n === 'general' || n === 'compartido') return 'general';
+  return '';
+}
+
+function parseCategory_(val) {
+  const raw = String(val || '').trim();
+  if (!raw) return '';
+  const n = norm_(raw);
+  for (let i = 0; i < EXPENSE_CATEGORIES.length; i++) {
+    if (norm_(EXPENSE_CATEGORIES[i]) === n) return EXPENSE_CATEGORIES[i];
+  }
+  return raw;
+}
+
+function parseAmount_(val) {
+  if (typeof val === 'number' && !isNaN(val)) {
+    return Math.round(val * 100) / 100;
+  }
+  let s = String(val || '')
+    .trim()
+    .replace(/[$€\s]/g, '');
+  if (!s) return 0;
+  if (/^\d{1,3}(\.\d{3})*,\d+$/.test(s)) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d+,\d+$/.test(s)) {
+    s = s.replace(',', '.');
+  } else {
+    s = s.replace(/,/g, '');
+  }
+  const num = Number(s);
+  if (isNaN(num)) return 0;
+  return Math.round(num * 100) / 100;
+}
+
+function parseBoolean_(val) {
+  if (val === true) return true;
+  const n = norm_(val);
+  return n === 'si' || n === 'true' || n === '1' || n === 'yes' || n === 'x';
+}
+
+function generateId_() {
+  return 'sh_' + Utilities.getUuid().replace(/-/g, '').slice(0, 17);
+}
+
+function statusStamp_(source, tz) {
+  const ts = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
+  return '✓ Sync ' + source + ' (' + ts + ')';
+}
+
+function verifySecret_(incoming) {
+  const propSecret = PropertiesService.getScriptProperties().getProperty('WEBHOOK_SECRET');
+  const expected = propSecret || CONFIG.WEBHOOK_SECRET || '';
+  if (!expected) return true;
+  return String(incoming || '') === expected;
+}
+
+function markWebhookWrite_() {
+  CacheService.getDocumentCache().put('LAST_WEBHOOK_WRITE', String(Date.now()), 15);
+}
+
+function wasRecentWebhookWrite_() {
+  const val = CacheService.getDocumentCache().get('LAST_WEBHOOK_WRITE');
+  if (!val) return false;
+  return Date.now() - Number(val) < 8000;
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   addDoc,
@@ -12,6 +12,15 @@ import {
   orderBy,
 } from 'firebase/firestore';
 import { db } from '../firebase';
+import {
+  clearLocalSheetsConfig,
+  getSheetsConfig,
+  pingSheetsWebhook,
+  pushAllToSheet,
+  pushDeleteToSheet,
+  pushUpsertToSheet,
+  saveLocalSheetsConfig,
+} from '../lib/sheetsSync';
 
 const DataContext = createContext(null);
 
@@ -23,6 +32,50 @@ export function DataProvider({ children }) {
   const [repartoError, setRepartoError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const [sheetsConfig, setSheetsConfig] = useState(() => getSheetsConfig());
+  const [sheetsState, setSheetsState] = useState({
+    status: 'idle', // 'idle' | 'syncing' | 'ok' | 'error'
+    lastSyncedAt: null,
+    error: null,
+    pendingCount: 0,
+  });
+
+  const movementsRef = useRef([]);
+
+  const runSheetSync = useCallback(async (taskFn) => {
+    if (!getSheetsConfig().configured) return null;
+    setSheetsState((s) => ({
+      ...s,
+      status: 'syncing',
+      error: null,
+      pendingCount: s.pendingCount + 1,
+    }));
+    try {
+      const res = await taskFn();
+      setSheetsState((s) => {
+        const nextPending = Math.max(0, s.pendingCount - 1);
+        return {
+          ...s,
+          status: nextPending > 0 ? 'syncing' : 'ok',
+          lastSyncedAt: new Date().toISOString(),
+          error: null,
+          pendingCount: nextPending,
+        };
+      });
+      return res;
+    } catch (err) {
+      const message = err?.message || 'Error al sincronizar con Google Sheets.';
+      console.error('[finanzas] Google Sheets sync:', err);
+      setSheetsState((s) => ({
+        ...s,
+        status: 'error',
+        error: message,
+        pendingCount: Math.max(0, s.pendingCount - 1),
+      }));
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     function handleError(source) {
@@ -37,7 +90,9 @@ export function DataProvider({ children }) {
       onSnapshot(
         query(collection(db, 'movements'), orderBy('date', 'desc')),
         (snap) => {
-          setMovements(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          movementsRef.current = docs;
+          setMovements(docs);
           setLoading(false);
         },
         handleError('movements')
@@ -65,6 +120,70 @@ export function DataProvider({ children }) {
     return () => unsubs.forEach((u) => u());
   }, []);
 
+  const addMovement = useCallback(
+    async (data) => {
+      const clientCreatedAt = Date.now();
+      const ref = await addDoc(collection(db, 'movements'), {
+        ...data,
+        clientCreatedAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void runSheetSync(() => pushUpsertToSheet({ id: ref.id, ...data, repartido: Boolean(data.repartido) }));
+      return ref;
+    },
+    [runSheetSync]
+  );
+
+  const updateMovement = useCallback(
+    async (id, data) => {
+      await updateDoc(doc(db, 'movements', id), { ...data, updatedAt: serverTimestamp() });
+      const prev = movementsRef.current.find((m) => m.id === id) || {};
+      const merged = { ...prev, ...data, id };
+      if (merged.date && merged.type && merged.method && merged.amount) {
+        void runSheetSync(() => pushUpsertToSheet(merged));
+      }
+    },
+    [runSheetSync]
+  );
+
+  const deleteMovement = useCallback(
+    async (id) => {
+      await deleteDoc(doc(db, 'movements', id));
+      void runSheetSync(() => pushDeleteToSheet(id));
+    },
+    [runSheetSync]
+  );
+
+  const syncAllToSheet = useCallback(
+    () => runSheetSync(() => pushAllToSheet(movementsRef.current)),
+    [runSheetSync]
+  );
+
+  const saveSheetsConfig = useCallback((cfg) => {
+    const next = saveLocalSheetsConfig(cfg);
+    setSheetsConfig(next);
+    setSheetsState({ status: 'idle', lastSyncedAt: null, error: null, pendingCount: 0 });
+    return next;
+  }, []);
+
+  const resetSheetsConfig = useCallback(() => {
+    const next = clearLocalSheetsConfig();
+    setSheetsConfig(next);
+    setSheetsState({ status: 'idle', lastSyncedAt: null, error: null, pendingCount: 0 });
+    return next;
+  }, []);
+
+  const testSheetsWebhook = useCallback((override) => pingSheetsWebhook(override), []);
+
+  const sheetsSync = useMemo(
+    () => ({
+      ...sheetsConfig,
+      ...sheetsState,
+    }),
+    [sheetsConfig, sheetsState]
+  );
+
   const api = useMemo(
     () => ({
       movements,
@@ -74,16 +193,14 @@ export function DataProvider({ children }) {
       repartoError,
       loading,
       error,
-      addMovement: (data) =>
-        addDoc(collection(db, 'movements'), {
-          ...data,
-          clientCreatedAt: Date.now(),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }),
-      updateMovement: (id, data) =>
-        updateDoc(doc(db, 'movements', id), { ...data, updatedAt: serverTimestamp() }),
-      deleteMovement: (id) => deleteDoc(doc(db, 'movements', id)),
+      sheetsSync,
+      addMovement,
+      updateMovement,
+      deleteMovement,
+      syncAllToSheet,
+      saveSheetsConfig,
+      resetSheetsConfig,
+      testSheetsWebhook,
       addTransfer: (data) =>
         addDoc(collection(db, 'transfers'), { ...data, createdAt: serverTimestamp() }),
       updateTransfer: (id, data) => updateDoc(doc(db, 'transfers', id), data),
@@ -98,7 +215,23 @@ export function DataProvider({ children }) {
         addDoc(collection(db, 'repartoMovs'), { ...data, createdAt: serverTimestamp() }),
       deleteRepartoMov: (id) => deleteDoc(doc(db, 'repartoMovs', id)),
     }),
-    [movements, transfers, recurringPatterns, repartoMovs, repartoError, loading, error]
+    [
+      movements,
+      transfers,
+      recurringPatterns,
+      repartoMovs,
+      repartoError,
+      loading,
+      error,
+      sheetsSync,
+      addMovement,
+      updateMovement,
+      deleteMovement,
+      syncAllToSheet,
+      saveSheetsConfig,
+      resetSheetsConfig,
+      testSheetsWebhook,
+    ]
   );
 
   return <DataContext.Provider value={api}>{children}</DataContext.Provider>;

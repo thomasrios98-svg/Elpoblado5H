@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useData } from '../context/DataContext';
 import MovementForm from '../components/MovementForm';
+import SheetsSyncBar from '../components/SheetsSyncBar';
 import { filterMovements, availableYears } from '../lib/calculations';
 import { formatMoney, formatDate, MONTH_NAMES } from '../lib/format';
 import { UNITS, UNIT_LABELS, PAYMENT_METHODS, METHOD_LABELS, EXPENSE_CATEGORIES } from '../lib/constants';
@@ -47,6 +48,8 @@ export default function Movements() {
       <div className="page-header">
         <h1>Movimientos</h1>
       </div>
+
+      <SheetsSyncBar />
 
       <MovementForm
         editingMovement={editingMovement}
