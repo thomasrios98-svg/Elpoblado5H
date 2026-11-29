@@ -68,23 +68,26 @@ function Steps({ method, asign, extra, bs }) {
       </ol>
     );
   }
+  const hasBinanceMoves = (asign.usdt || 0) + (asign.sol || 0) + (asign.eth || 0) + (asign.btc || 0) > 0;
   return (
     <ol className="rep-steps">
-      {bs && bs.keepBs > 0 && <li>Deja {bs.keepBs.toLocaleString('es-VE')} Bs en Banesco para los gastos en Bs.</li>}
-      {bs && (
+      {bs && bs.keepBs > 0 && <li>En Banesco quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs para gastos en Bs.</li>}
+      {bs && bs.convBs > 0 && (
         <li>
           Cambia {bs.convBs.toLocaleString('es-VE')} Bs a USDT en Binance (te llegan unos {formatMoney(bs.usdtNet)}).
         </li>
       )}
-      <li>
-        {method === 'pago_movil' ? 'En Binance, repártelo así:' : 'Desde donde te llegó en Binance, repártelo así:'}
-        <div className="rep-moves">
-          <Move acc="usdt" amount={asign.usdt || 0} why="Préstamo" loan />
-          <Move acc="sol" amount={asign.sol || 0} why="Mantenimiento" />
-          <Move acc="eth" amount={asign.eth || 0} why={salWhy} />
-          {asign.btc > 0 && <Move acc="btc" amount={asign.btc} why="Operación" />}
-        </div>
-      </li>
+      {hasBinanceMoves && (
+        <li>
+          {method === 'pago_movil' ? 'En Binance, repártelo así:' : 'Desde donde te llegó en Binance, repártelo así:'}
+          <div className="rep-moves">
+            <Move acc="usdt" amount={asign.usdt || 0} why="Préstamo" loan />
+            <Move acc="sol" amount={asign.sol || 0} why="Mantenimiento" />
+            <Move acc="eth" amount={asign.eth || 0} why={salWhy} />
+            {asign.btc > 0 && <Move acc="btc" amount={asign.btc} why="Operación" />}
+          </div>
+        </li>
+      )}
     </ol>
   );
 }
@@ -92,10 +95,10 @@ function Steps({ method, asign, extra, bs }) {
 /** Un cobro por repartir. Los de Bs sin tasa Binance la piden aquí, al repartir. */
 function PendingItem({ item, rates, onDone }) {
   const { mv } = item;
-  const needsRate = mv.method === 'pago_movil' && !mv.reparto;
-  const [bcv, setBcv] = useState('');
+  const needsRate = mv.method === 'pago_movil' && !(mv.reparto && typeof mv.reparto.usdtNet === 'number');
+  const [bcv, setBcv] = useState(() => (mv.reparto?.bcv ? String(mv.reparto.bcv) : ''));
   const [binance, setBinance] = useState('');
-  const [keepBs, setKeepBs] = useState('');
+  const [keepBs, setKeepBs] = useState(() => (mv.reparto?.keepBs ? String(mv.reparto.keepBs) : ''));
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -105,9 +108,10 @@ function PendingItem({ item, rates, onDone }) {
     if (needsRate && !binance && rates.paralelo) setBinance(rates.paralelo.toFixed(2));
   }, [needsRate, binance, rates.paralelo]);
 
-  // Bs recibidos = USD registrado × tasa BCV (así se convirtió al registrar).
+  // Bs recibidos = monto en Bs guardado si existe, o USD registrado × tasa BCV.
+  const totalBs = mv.reparto?.bs || Number(mv.amount) * Number(bcv);
   const conv = needsRate
-    ? bsConversion({ bs: Number(mv.amount) * Number(bcv), bcv: Number(bcv), binance: Number(binance), keepBs })
+    ? bsConversion({ bs: totalBs, bcv: Number(bcv), binance: Number(binance), keepBs })
     : null;
   const shown = needsRate
     ? conv
@@ -153,17 +157,20 @@ function PendingItem({ item, rates, onDone }) {
             <span className="rep-hint">{rates.paralelo ? `Paralelo ahora: ${rates.paralelo.toFixed(2)}` : 'Escríbela'}</span>
           </div>
           <div className="field">
-            <label>Bs que dejo en Banesco</label>
+            <label>Bs usados o que dejo en Banesco</label>
             <input type="number" min="0" step="0.01" value={keepBs} onChange={(e) => setKeepBs(e.target.value)} placeholder="0" />
           </div>
         </div>
       )}
       {needsRate && conv && (
         <div className={'rep-note ' + (conv.perdida >= 0.01 ? 'warn' : 'ok')}>
-          {conv.bs.toLocaleString('es-VE')} Bs.{' '}
-          {conv.perdida >= 0.01
-            ? `Al cambiar se pierden ${formatMoney(conv.perdida)} (${conv.perdidaPct.toFixed(1)}%): se registra como gasto "Diferencia cambiaria" y se reparten ${formatMoney(conv.usdtNet + conv.keepUsd)}.`
-            : 'No se pierde nada en el cambio.'}
+          {conv.bs.toLocaleString('es-VE')} Bs
+          {conv.keepBs > 0 ? ` (${conv.keepBs.toLocaleString('es-VE')} Bs en Banesco · quedan ${conv.convBs.toLocaleString('es-VE')} Bs para Binance)` : ''}.{' '}
+          {conv.convBs <= 0
+            ? 'Todo se queda en Banesco, no hace falta cambiar a Binance.'
+            : conv.perdida >= 0.01
+              ? `Al cambiar los ${conv.convBs.toLocaleString('es-VE')} Bs se pierden ${formatMoney(conv.perdida)} (${conv.perdidaPct.toFixed(1)}%): se registra como gasto "Diferencia cambiaria" y en Binance se reparten ${formatMoney(conv.usdtNet)}.`
+              : `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)}.`}
         </div>
       )}
       {shown && <Steps method={mv.method} asign={shown.asign} extra={shown.extra} bs={bsInfo} />}
@@ -185,7 +192,9 @@ export default function Reparto() {
     [movements, repartoMovs]
   );
   const pending = incomes.filter((i) => !i.mv.repartido).slice().reverse();
-  const needsRates = pending.some((i) => i.mv.method === 'pago_movil' && !i.mv.reparto);
+  const needsRates = pending.some(
+    (i) => i.mv.method === 'pago_movil' && !(i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number')
+  );
 
   // Tasas solo si hay cobros en Bs sin tasa Binance.
   useEffect(() => {

@@ -38,16 +38,16 @@ export function inReparto(mv) {
 export function bsConversion({ bs, bcv, binance, keepBs }) {
   const total = Number(bs) || 0;
   const keep = Math.min(Math.max(0, Number(keepBs) || 0), total);
-  if (!(total > 0) || !(bcv > 0) || !(binance > 0)) return null;
+  const convBs = total - keep;
+  if (!(total > 0) || !(bcv > 0) || (convBs > 0 && !(binance > 0))) return null;
   const incomeUsd = total / bcv;
   const keepUsd = keep / bcv;
-  const convBs = total - keep;
-  const usdtNet = convBs / binance;
-  const diff = convBs / bcv - usdtNet; // > 0: se pierde en el cambio
+  const usdtNet = convBs > 0 ? convBs / binance : 0;
+  const diff = convBs > 0 ? convBs / bcv - usdtNet : 0; // > 0: se pierde en el cambio
   return {
     bs: r2(total),
     bcv,
-    binance,
+    binance: convBs > 0 ? binance : 0,
     keepBs: r2(keep),
     incomeUsd: r2(incomeUsd),
     keepUsd: r2(keepUsd),
@@ -72,10 +72,36 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0 }) {
   if (!(base > 0)) return { asign: {}, extra: 0, world };
   if (world === 'efectivo') return { asign: { efectivo: r2(base) }, extra: 0, world };
   const pct = REPARTO.pct;
+  const keep = world === 'bs' ? Math.min(Math.max(0, keepUsd), base) : 0;
+  const opsOfTotal = (base * pct.ops) / 100;
+
+  // Si en Bs se usó o dejó en Banesco más que el 38% de operación, Banesco recibe
+  // ese monto exacto y lo que realmente llega a Binance (`base - keep`) se reparte
+  // completo con los porcentajes normales (23/22/17/38).
+  if (world === 'bs' && keep > opsOfTotal) {
+    const net = Math.max(0, base - keep);
+    let pre = (net * pct.pre) / 100;
+    const mant = (net * pct.mant) / 100;
+    let sal = (net * pct.sal) / 100;
+    const ops = (net * pct.ops) / 100;
+    let extra = 0;
+    if (salarioMes + sal > REPARTO.salarioTecho) {
+      extra = Math.min(sal, salarioMes + sal - REPARTO.salarioTecho);
+      sal -= extra;
+      pre += extra;
+    }
+    const asign = { banesco: keep, usdt: pre, sol: mant, eth: sal, btc: ops };
+    for (const k of Object.keys(asign)) {
+      asign[k] = r2(asign[k]);
+      if (!asign[k]) delete asign[k];
+    }
+    return { asign, extra: r2(extra), world };
+  }
+
   let pre = (base * pct.pre) / 100;
   const mant = (base * pct.mant) / 100;
   let sal = (base * pct.sal) / 100;
-  const ops = (base * pct.ops) / 100;
+  const ops = opsOfTotal;
   let extra = 0;
   if (salarioMes + sal > REPARTO.salarioTecho) {
     extra = Math.min(sal, salarioMes + sal - REPARTO.salarioTecho);
@@ -85,7 +111,6 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0 }) {
   const acc = WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'];
   const asign = { [acc.pre]: pre, [acc.mant]: mant, [acc.sal]: sal };
   if (world === 'bs') {
-    const keep = Math.min(Math.max(0, keepUsd), ops);
     if (keep > 0) asign.banesco = keep;
     asign.btc = ops - keep;
   } else {
