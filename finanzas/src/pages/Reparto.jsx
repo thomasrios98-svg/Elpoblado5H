@@ -39,18 +39,30 @@ function Move({ acc, amount, why, loan }) {
 }
 
 /** Pasos a seguir para repartir un ingreso (asign = cuenta → monto). */
-function Steps({ method, asign, extra, bs }) {
+function Steps({ method, asign, extra, bs, cashOwed, compTotal }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   if (method === 'efectivo') {
+    const owedTotal = cashOwed ? cashOwed.pre + cashOwed.mant + cashOwed.sal : 0;
     return (
       <ol className="rep-steps">
-        <li>Se queda en Tucacas para marinos y gastos de allá. No se reparte.</li>
+        <li>Se queda en Tucacas para marinos y gastos de allá.</li>
+        {owedTotal > 0 && (
+          <li>
+            Su parte de Préstamo ({formatMoney(cashOwed.pre)}), Mantenimiento ({formatMoney(cashOwed.mant)}) y Salario (
+            {formatMoney(cashOwed.sal)}) se compensa sola de la parte de Operación en tus próximos cobros digitales.
+          </li>
+        )}
       </ol>
     );
   }
   if (method !== 'pago_movil' && method !== 'binance') {
     return (
       <ol className="rep-steps">
+        {compTotal > 0 && (
+          <li>
+            Incluye {formatMoney(compTotal)} compensados del efectivo que quedó en Tucacas (sale de Operación de este cobro).
+          </li>
+        )}
         <li>
           Pasa la parte del préstamo y la del salario:
           <div className="rep-moves">
@@ -71,6 +83,11 @@ function Steps({ method, asign, extra, bs }) {
   const hasBinanceMoves = (asign.usdt || 0) + (asign.sol || 0) + (asign.eth || 0) + (asign.btc || 0) > 0;
   return (
     <ol className="rep-steps">
+      {compTotal > 0 && (
+        <li>
+          Incluye {formatMoney(compTotal)} compensados del efectivo que quedó en Tucacas (sale de Operación de este cobro).
+        </li>
+      )}
       {bs && bs.keepBs > 0 && <li>Quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs en cuenta para gastos en Bs.</li>}
       {bs && bs.convBs > 0 && (
         <li>
@@ -115,7 +132,13 @@ function PendingItem({ item, rates, onDone }) {
     : null;
   const shown = needsRate
     ? conv
-      ? allocate({ method: mv.method, base: conv.usdtNet + conv.keepUsd, keepUsd: conv.keepUsd, salarioMes: item.salarioMesAntes })
+      ? allocate({
+          method: mv.method,
+          base: conv.usdtNet + conv.keepUsd,
+          keepUsd: conv.keepUsd,
+          salarioMes: item.salarioMesAntes,
+          pendingComp: item.compAntes,
+        })
       : null
     : item;
   const bsInfo = needsRate
@@ -173,7 +196,16 @@ function PendingItem({ item, rates, onDone }) {
               : `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)}.`}
         </div>
       )}
-      {shown && <Steps method={mv.method} asign={shown.asign} extra={shown.extra} bs={bsInfo} />}
+      {shown && (
+        <Steps
+          method={mv.method}
+          asign={shown.asign}
+          extra={shown.extra}
+          bs={bsInfo}
+          cashOwed={shown.cashOwed}
+          compTotal={shown.compTotal}
+        />
+      )}
     </div>
   );
 }
@@ -187,7 +219,7 @@ export default function Reparto() {
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
 
-  const { balances, incomes, expenses, salByMonth } = useMemo(
+  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal } = useMemo(
     () => computeReparto(movements, repartoMovs),
     [movements, repartoMovs]
   );
@@ -345,6 +377,13 @@ export default function Reparto() {
               </div>
             ))}
           </div>
+          {pendingCompTotal > 0 && (
+            <div className="rep-note ok">
+              Por compensar de efectivo en Tucacas: <strong>{formatMoney(pendingCompTotal)}</strong> (Préstamo{' '}
+              {formatMoney(pendingComp.pre)} · Mant. {formatMoney(pendingComp.mant)} · Salario {formatMoney(pendingComp.sal)}). Se
+              descuenta solo de Operación en tus próximos cobros digitales.
+            </div>
+          )}
           {weekly > 0 && (
             <div className={'rep-note ' + (opsShort > 0 ? 'warn' : 'ok')}>
               Marinos, muelle y gasolina te cuestan unos {formatMoney(weekly)} por semana (promedio de las últimas 4).{' '}

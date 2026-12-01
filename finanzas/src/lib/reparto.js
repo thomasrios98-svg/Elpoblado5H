@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
-import { REPARTO, REPARTO_ACCOUNTS } from './constants';
+import { REPARTO, REPARTO_ACCOUNTS } from './constants.js';
 
 const START_MS = Date.parse(REPARTO.start);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -16,6 +16,40 @@ const WORLD_ACCOUNT = {
   binance: { pre: 'usdt', mant: 'sol', sal: 'eth', ops: 'btc' },
   zelle: { pre: 'bofa6614', mant: 'chase_mant', sal: 'bofa4962', ops: 'chase_ops' },
 };
+
+const ACC_SEC = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, a.sec]));
+
+/** Toma hasta `availOps` para saldar lo pendiente de compensar por efectivo en Tucacas. */
+function takeCompensation(pendingComp, availOps) {
+  const empty = { comp: { pre: 0, mant: 0, sal: 0 }, total: 0 };
+  if (!pendingComp || !(availOps > 0)) return empty;
+  const keys = ['pre', 'mant', 'sal'].filter((k) => (pendingComp[k] || 0) > 0);
+  const owedTotal = r2(keys.reduce((s, k) => s + pendingComp[k], 0));
+  if (!(owedTotal > 0)) return empty;
+
+  if (availOps >= owedTotal) {
+    const comp = {
+      pre: r2(pendingComp.pre || 0),
+      mant: r2(pendingComp.mant || 0),
+      sal: r2(pendingComp.sal || 0),
+    };
+    return { comp, total: r2(comp.pre + comp.mant + comp.sal) };
+  }
+
+  const comp = { pre: 0, mant: 0, sal: 0 };
+  const ratio = availOps / owedTotal;
+  let used = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (i === keys.length - 1) {
+      comp[k] = r2(Math.min(pendingComp[k], Math.max(0, availOps - used)));
+    } else {
+      comp[k] = r2(Math.min(pendingComp[k], pendingComp[k] * ratio));
+    }
+    used = r2(used + comp[k]);
+  }
+  return { comp, total: used };
+}
 
 function createdMs(mv) {
   // `clientCreatedAt` lo pone la app al crear (existe aunque el servidor no haya confirmado).
@@ -66,61 +100,72 @@ export function baseOf(mv) {
   return Number(mv.amount || 0);
 }
 
-/** Reparto de un ingreso. `salarioMes`: salario ya asignado ese mes. */
-export function allocate({ method, base, keepUsd = 0, salarioMes = 0 }) {
+/** Reparto de un ingreso. `salarioMes`: salario ya asignado ese mes. `pendingComp`: deuda de efectivo por compensar. */
+export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingComp = null }) {
   const world = worldOf(method);
-  if (!(base > 0)) return { asign: {}, extra: 0, world };
-  if (world === 'efectivo') return { asign: { efectivo: r2(base) }, extra: 0, world };
+  if (!(base > 0)) return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0 };
   const pct = REPARTO.pct;
+  if (world === 'efectivo') {
+    const cashOwed = {
+      pre: r2((base * pct.pre) / 100),
+      mant: r2((base * pct.mant) / 100),
+      sal: r2((base * pct.sal) / 100),
+    };
+    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0 };
+  }
   const keep = world === 'bs' ? Math.min(Math.max(0, keepUsd), base) : 0;
   const opsOfTotal = (base * pct.ops) / 100;
+
+  let pre;
+  let mant;
+  let sal;
+  let availOps;
 
   // Si en Bs se usó o dejó en Banesco más que el 38% de operación, Banesco recibe
   // ese monto exacto y lo que realmente llega a Binance (`base - keep`) se reparte
   // completo con los porcentajes normales (23/22/17/38).
   if (world === 'bs' && keep > opsOfTotal) {
     const net = Math.max(0, base - keep);
-    let pre = (net * pct.pre) / 100;
-    const mant = (net * pct.mant) / 100;
-    let sal = (net * pct.sal) / 100;
-    const ops = (net * pct.ops) / 100;
-    let extra = 0;
-    if (salarioMes + sal > REPARTO.salarioTecho) {
-      extra = Math.min(sal, salarioMes + sal - REPARTO.salarioTecho);
-      sal -= extra;
-      pre += extra;
-    }
-    const asign = { banesco: keep, usdt: pre, sol: mant, eth: sal, btc: ops };
-    for (const k of Object.keys(asign)) {
-      asign[k] = r2(asign[k]);
-      if (!asign[k]) delete asign[k];
-    }
-    return { asign, extra: r2(extra), world };
+    pre = (net * pct.pre) / 100;
+    mant = (net * pct.mant) / 100;
+    sal = (net * pct.sal) / 100;
+    availOps = (net * pct.ops) / 100;
+  } else {
+    pre = (base * pct.pre) / 100;
+    mant = (base * pct.mant) / 100;
+    sal = (base * pct.sal) / 100;
+    availOps = world === 'bs' ? opsOfTotal - keep : opsOfTotal;
   }
 
-  let pre = (base * pct.pre) / 100;
-  const mant = (base * pct.mant) / 100;
-  let sal = (base * pct.sal) / 100;
-  const ops = opsOfTotal;
+  // Compensa efectivo que quedó en Tucacas tomando de la parte digital de Operación.
+  const { comp, total: compTotal } = takeCompensation(pendingComp, availOps);
+  if (compTotal > 0) {
+    pre += comp.pre;
+    mant += comp.mant;
+    sal += comp.sal;
+    availOps = Math.max(0, availOps - compTotal);
+  }
+
   let extra = 0;
   if (salarioMes + sal > REPARTO.salarioTecho) {
     extra = Math.min(sal, salarioMes + sal - REPARTO.salarioTecho);
     sal -= extra;
     pre += extra;
   }
+
   const acc = WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'];
   const asign = { [acc.pre]: pre, [acc.mant]: mant, [acc.sal]: sal };
   if (world === 'bs') {
     if (keep > 0) asign.banesco = keep;
-    asign.btc = ops - keep;
+    asign.btc = availOps;
   } else {
-    asign[acc.ops] = ops;
+    asign[acc.ops] = availOps;
   }
   for (const k of Object.keys(asign)) {
     asign[k] = r2(asign[k]);
     if (!asign[k]) delete asign[k];
   }
-  return { asign, extra: r2(extra), world };
+  return { asign, extra: r2(extra), world, cashOwed: null, comp: compTotal > 0 ? comp : null, compTotal };
 }
 
 /** De qué cuenta sale un gasto, según método y categoría. */
@@ -135,25 +180,58 @@ export function expenseAccount(mv) {
   return WORLD_ACCOUNT[mv.method === 'binance' ? 'binance' : 'zelle'][sec];
 }
 
-const byDateThenCreated = (a, b) =>
-  (a.date || '').localeCompare(b.date || '') || createdMs(a) - createdMs(b);
-
-/** Saldos por cuenta y detalle de cada ingreso repartido. */
+/** Saldos por cuenta, detalle de cada ingreso repartido y efectivo pendiente por compensar. */
 export function computeReparto(movements, repartoMovs) {
   const balances = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, 0]));
   const salByMonth = {};
   const incomes = [];
   const expenses = [];
+  const pendingComp = { pre: 0, mant: 0, sal: 0 };
 
-  const own = movements.filter(inReparto).sort(byDateThenCreated);
-  for (const mv of own) {
+  const events = [
+    ...movements.filter(inReparto).map((mv) => ({ kind: 'mv', date: mv.date || '', ms: createdMs(mv), mv })),
+    ...repartoMovs.map((t) => ({ kind: 'tr', date: t.fecha || '', ms: createdMs(t), t })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.ms - b.ms);
+
+  for (const ev of events) {
+    if (ev.kind === 'tr') {
+      const t = ev.t;
+      const amt = Number(t.monto || 0);
+      if (t.de in balances) balances[t.de] -= amt;
+      if (t.a in balances) balances[t.a] += amt;
+      if (t.de === 'efectivo') {
+        const sec = ACC_SEC[t.a];
+        if (sec && sec in pendingComp) {
+          pendingComp[sec] = r2(Math.max(0, pendingComp[sec] - amt));
+        }
+      }
+      continue;
+    }
+
+    const mv = ev.mv;
     if (mv.type === 'income') {
       const month = (mv.date || '').slice(0, 7);
       const salarioMes = salByMonth[month] || 0;
-      const res = allocate({ method: mv.method, base: baseOf(mv), keepUsd: mv.reparto?.keepUsd || 0, salarioMes });
+      const compAntes = { ...pendingComp };
+      const res = allocate({
+        method: mv.method,
+        base: baseOf(mv),
+        keepUsd: mv.reparto?.keepUsd || 0,
+        salarioMes,
+        pendingComp: compAntes,
+      });
+      if (res.cashOwed) {
+        pendingComp.pre = r2(pendingComp.pre + res.cashOwed.pre);
+        pendingComp.mant = r2(pendingComp.mant + res.cashOwed.mant);
+        pendingComp.sal = r2(pendingComp.sal + res.cashOwed.sal);
+      } else if (res.comp) {
+        pendingComp.pre = r2(Math.max(0, pendingComp.pre - res.comp.pre));
+        pendingComp.mant = r2(Math.max(0, pendingComp.mant - res.comp.mant));
+        pendingComp.sal = r2(Math.max(0, pendingComp.sal - res.comp.sal));
+      }
       salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
       for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
-      incomes.push({ mv, ...res, salarioMesAntes: salarioMes });
+      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes });
     } else if (mv.type === 'expense') {
       const acc = expenseAccount(mv);
       if (!acc) continue;
@@ -161,13 +239,9 @@ export function computeReparto(movements, repartoMovs) {
       expenses.push({ mv, acc });
     }
   }
-  for (const t of repartoMovs) {
-    const amt = Number(t.monto || 0);
-    if (t.de in balances) balances[t.de] -= amt;
-    if (t.a in balances) balances[t.a] += amt;
-  }
   for (const k of Object.keys(balances)) balances[k] = r2(balances[k]);
-  return { balances, incomes, expenses, salByMonth };
+  const pendingCompTotal = r2(pendingComp.pre + pendingComp.mant + pendingComp.sal);
+  return { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal };
 }
 
 export function sectionTotal(balances, sec) {
