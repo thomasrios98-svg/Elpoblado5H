@@ -18,6 +18,8 @@ import {
   pingSheetsWebhook,
   pushAllToSheet,
   pushDeleteToSheet,
+  pushRepartoDeleteToSheet,
+  pushRepartoUpsertToSheet,
   pushUpsertToSheet,
   saveLocalSheetsConfig,
 } from '../lib/sheetsSync';
@@ -211,9 +213,23 @@ export function DataProvider({ children }) {
           { key, status, ...meta, updatedAt: serverTimestamp() },
           { merge: true }
         ),
-      addRepartoMov: (data) =>
-        addDoc(collection(db, 'repartoMovs'), { ...data, createdAt: serverTimestamp() }),
-      deleteRepartoMov: (id) => deleteDoc(doc(db, 'repartoMovs', id)),
+      addRepartoMov: async (data) => {
+        const ref = await addDoc(collection(db, 'repartoMovs'), {
+          ...data,
+          clientCreatedAt: Date.now(),
+          createdAt: serverTimestamp(),
+        });
+        if (getSheetsConfig().configured) {
+          pushRepartoUpsertToSheet({ id: ref.id, ...data }).catch(() => {});
+        }
+        return ref;
+      },
+      deleteRepartoMov: async (id) => {
+        await deleteDoc(doc(db, 'repartoMovs', id));
+        if (getSheetsConfig().configured) {
+          pushRepartoDeleteToSheet(id).catch(() => {});
+        }
+      },
     }),
     [
       movements,

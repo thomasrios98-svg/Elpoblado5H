@@ -163,6 +163,32 @@ export function pushAllToSheet(movements) {
   );
 }
 
+export function pushRepartoUpsertToSheet(repartoMov) {
+  return enqueue(() =>
+    postSheetsWebhook({
+      action: 'upsertReparto',
+      repartoMov: {
+        id: String(repartoMov.id || ''),
+        fecha: String(repartoMov.fecha || ''),
+        de: String(repartoMov.de || ''),
+        a: String(repartoMov.a || ''),
+        monto: Number(Number(repartoMov.monto || 0).toFixed(2)),
+        reponer: Boolean(repartoMov.reponer),
+        nota: repartoMov.nota ? String(repartoMov.nota) : null,
+      },
+    })
+  );
+}
+
+export function pushRepartoDeleteToSheet(id) {
+  return enqueue(() =>
+    postSheetsWebhook({
+      action: 'deleteReparto',
+      id: String(id),
+    })
+  );
+}
+
 export function pingSheetsWebhook(configOverride) {
   return postSheetsWebhook({ action: 'ping' }, configOverride);
 }

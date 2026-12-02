@@ -39,8 +39,9 @@ function Move({ acc, amount, why, loan }) {
 }
 
 /** Pasos a seguir para repartir un ingreso (asign = cuenta → monto). */
-function Steps({ method, asign, extra, bs, cashOwed, compTotal }) {
+function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
+  const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
   if (method === 'efectivo') {
     const owedTotal = cashOwed ? cashOwed.pre + cashOwed.mant + cashOwed.sal : 0;
     return (
@@ -61,6 +62,12 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal }) {
         {compTotal > 0 && (
           <li>
             Incluye {formatMoney(compTotal)} compensados del efectivo que quedó en Tucacas (sale de Operación de este cobro).
+          </li>
+        )}
+        {repayItems && (
+          <li>
+            Repone préstamo interno:{' '}
+            {repayItems.map((r) => `${SEC_LABEL[r.debtor]} → ${SEC_LABEL[r.creditor]} ${formatMoney(r.amount)}`).join(' · ')}.
           </li>
         )}
         <li>
@@ -86,6 +93,12 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal }) {
       {compTotal > 0 && (
         <li>
           Incluye {formatMoney(compTotal)} compensados del efectivo que quedó en Tucacas (sale de Operación de este cobro).
+        </li>
+      )}
+      {repayItems && (
+        <li>
+          Repone préstamo interno:{' '}
+          {repayItems.map((r) => `${SEC_LABEL[r.debtor]} → ${SEC_LABEL[r.creditor]} ${formatMoney(r.amount)}`).join(' · ')}.
         </li>
       )}
       {bs && bs.keepBs > 0 && <li>Quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs en cuenta para gastos en Bs.</li>}
@@ -138,6 +151,7 @@ function PendingItem({ item, rates, onDone }) {
           keepUsd: conv.keepUsd,
           salarioMes: item.salarioMesAntes,
           pendingComp: item.compAntes,
+          pendingLoans: item.loansAntes,
         })
       : null
     : item;
@@ -204,6 +218,7 @@ function PendingItem({ item, rates, onDone }) {
           bs={bsInfo}
           cashOwed={shown.cashOwed}
           compTotal={shown.compTotal}
+          loanRepays={shown.loanRepays}
         />
       )}
     </div>
@@ -214,12 +229,12 @@ export default function Reparto() {
   const { movements, repartoMovs, repartoError, addMovement, updateMovement, addRepartoMov, deleteRepartoMov, loading } =
     useData();
   const today = todayISO();
-  const [mv, setMv] = useState({ de: 'btc', a: 'usdt', monto: '', fecha: todayISO(), nota: '' });
+  const [mv, setMv] = useState({ de: 'bofa6614', a: 'bofa4962', monto: '', fecha: todayISO(), nota: '', reponer: false });
   const [mvMsg, setMvMsg] = useState('');
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
 
-  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal } = useMemo(
+  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal } = useMemo(
     () => computeReparto(movements, repartoMovs),
     [movements, repartoMovs]
   );
@@ -293,13 +308,22 @@ export default function Reparto() {
     setDoneMsg(`Repartido: ${m.description}.`);
   }
 
+  const canReponer = mv.de !== REPARTO_AJUSTE && ACC_SEC[mv.de] && ACC_SEC[mv.a] && ACC_SEC[mv.de] !== ACC_SEC[mv.a];
+
   async function handleMove(e) {
     e.preventDefault();
     const monto = Number(mv.monto);
     if (!(monto > 0) || mv.de === mv.a) return;
     try {
-      await addRepartoMov({ fecha: mv.fecha, de: mv.de, a: mv.a, monto: Number(monto.toFixed(2)), nota: mv.nota.trim() || null });
-      setMv((m) => ({ ...m, monto: '', nota: '' }));
+      await addRepartoMov({
+        fecha: mv.fecha,
+        de: mv.de,
+        a: mv.a,
+        monto: Number(monto.toFixed(2)),
+        reponer: Boolean(canReponer && mv.reponer),
+        nota: mv.nota.trim() || null,
+      });
+      setMv((m) => ({ ...m, monto: '', nota: '', reponer: false }));
       setMvMsg('Anotado.');
     } catch (err) {
       setMvMsg('No se pudo anotar: ' + err.message);
@@ -384,6 +408,15 @@ export default function Reparto() {
               descuenta solo de Operación en tus próximos cobros digitales.
             </div>
           )}
+          {pendingLoansTotal > 0 && (
+            <div className="rep-note warn">
+              Por reponer entre potes:{' '}
+              {pendingLoans
+                .map((l) => `${SEC_LABEL[l.debtor]} debe ${formatMoney(l.amount)} a ${SEC_LABEL[l.creditor]}`)
+                .join(' · ')}
+              . Se devuelve solo en tus próximos cobros digitales.
+            </div>
+          )}
           {weekly > 0 && (
             <div className={'rep-note ' + (opsShort > 0 ? 'warn' : 'ok')}>
               Marinos, muelle y gasolina te cuestan unos {formatMoney(weekly)} por semana (promedio de las últimas 4).{' '}
@@ -441,6 +474,19 @@ export default function Reparto() {
             <label>Nota (opcional)</label>
             <input type="text" value={mv.nota} onChange={(e) => setMv({ ...mv, nota: e.target.value })} />
           </div>
+          {canReponer && (
+            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={mv.reponer}
+                onChange={(e) => setMv({ ...mv, reponer: e.target.checked })}
+              />
+              <span>
+                Reponer automáticamente en próximos cobros ({SEC_LABEL[ACC_SEC[mv.a]]} le devolverá esto a{' '}
+                {SEC_LABEL[ACC_SEC[mv.de]]})
+              </span>
+            </label>
+          )}
         </div>
         {mv.de === mv.a && <p style={{ color: 'var(--expense)', fontSize: 13 }}>Elige dos cuentas distintas.</p>}
         <div className="btn-row" style={{ marginTop: 12 }}>
@@ -497,7 +543,16 @@ export default function Reparto() {
                       )}
                       {row.kind === 'mv' && (
                         <>
-                          <td><span className="badge general">{row.t.de === REPARTO_AJUSTE ? 'Saldo inicial' : 'Movió'}</span> {row.t.nota || ''}</td>
+                          <td>
+                            <span className="badge general">
+                              {row.t.de === REPARTO_AJUSTE
+                                ? 'Saldo inicial'
+                                : row.t.reponer
+                                  ? 'Préstamo interno'
+                                  : 'Movió'}
+                            </span>{' '}
+                            {row.t.nota || ''}
+                          </td>
                           <td>{REPARTO_ACCOUNT_LABELS[row.t.de]} → {REPARTO_ACCOUNT_LABELS[row.t.a]}</td>
                           <td>{formatMoney(row.t.monto)}</td>
                           <td><button className="btn danger small" onClick={() => handleDeleteMove(row.t.id)}>Borrar</button></td>

@@ -20,11 +20,61 @@ const CONFIG = {
   COLLECTION: 'movements',
   SHEET_NAME: 'Movimientos',
   STATE_SHEET_NAME: '_SyncState',
+  REPARTO_COLLECTION: 'repartoMovs',
+  REPARTO_SHEET_NAME: 'Reparto',
+  REPARTO_STATE_SHEET_NAME: '_SyncStateReparto',
   // Opcional: si escribes una clave aquí (ej. 'mi-clave-secreta-5h'), pon la misma
   // en VITE_SHEETS_WEBHOOK_SECRET (o en el panel de configuración de la web).
   // Déjalo vacío '' si no deseas requerir token en el webhook.
   WEBHOOK_SECRET: '',
 };
+
+const REPARTO_HEADERS = [
+  'ID',
+  'Fecha',
+  'De',
+  'A',
+  'Monto (USD)',
+  'Reponer',
+  'Nota',
+  'Estado sincronización',
+];
+
+const RCOL = {
+  ID: 1,
+  DATE: 2,
+  FROM: 3,
+  TO: 4,
+  AMOUNT: 5,
+  REPONER: 6,
+  NOTE: 7,
+  STATUS: 8,
+};
+
+const REPARTO_ACCOUNTS = [
+  { id: 'usdt', label: 'Binance USDT' },
+  { id: 'bofa6614', label: 'BofA 6614' },
+  { id: 'sol', label: 'Binance SOL' },
+  { id: 'chase_mant', label: 'Chase · mantenimiento' },
+  { id: 'eth', label: 'Binance ETH' },
+  { id: 'bofa4962', label: 'BofA 4962' },
+  { id: 'btc', label: 'Binance BTC' },
+  { id: 'chase_ops', label: 'Chase · operación' },
+  { id: 'banesco', label: 'Bolívares (Bs)' },
+  { id: 'efectivo', label: 'Efectivo Tucacas' },
+  { id: 'ajuste', label: 'Saldo inicial / ajuste' },
+];
+
+const REPARTO_ACCOUNT_LABEL_BY_ID = {};
+REPARTO_ACCOUNTS.forEach(function (a) {
+  REPARTO_ACCOUNT_LABEL_BY_ID[a.id] = a.label;
+});
+
+const FIRESTORE_REPARTO_BASE =
+  'https://firestore.googleapis.com/v1/projects/' +
+  CONFIG.FIREBASE_PROJECT_ID +
+  '/databases/(default)/documents/' +
+  CONFIG.REPARTO_COLLECTION;
 
 const HEADERS = [
   'ID',
@@ -130,9 +180,16 @@ function setupSheet() {
   const sheet = getOrCreateMovementsSheet_(ss);
   getOrCreateStateSheet_(ss);
   applySheetFormatting_(sheet);
+  const rSheet = getOrCreateRepartoSheet_(ss);
+  getOrCreateRepartoStateSheet_(ss);
+  applyRepartoSheetFormatting_(rSheet);
   SpreadsheetApp.getUi().alert(
-    'Hoja lista',
-    'Se configuraron las columnas, formatos y listas desplegables en "' + CONFIG.SHEET_NAME + '".',
+    'Hojas listas',
+    'Se configuraron las columnas, formatos y listas desplegables en "' +
+      CONFIG.SHEET_NAME +
+      '" y "' +
+      CONFIG.REPARTO_SHEET_NAME +
+      '".',
     SpreadsheetApp.getUi().ButtonSet.OK
   );
 }
@@ -252,6 +309,26 @@ function doPost(e) {
       return jsonResponse_({ ok: true, count: written });
     }
 
+    if (action === 'upsertReparto') {
+      if (!body.repartoMov || !body.repartoMov.id) {
+        return jsonResponse_({ ok: false, error: 'Falta repartoMov.id.' });
+      }
+      const rSheet = getOrCreateRepartoSheet_(ss);
+      markWebhookWrite_();
+      const result = upsertRepartoRow_(ss, rSheet, body.repartoMov, 'Web');
+      return jsonResponse_({ ok: true, id: body.repartoMov.id, result: result });
+    }
+
+    if (action === 'deleteReparto') {
+      if (!body.id) {
+        return jsonResponse_({ ok: false, error: 'Falta id para eliminar.' });
+      }
+      const rSheet = getOrCreateRepartoSheet_(ss);
+      markWebhookWrite_();
+      const deleted = deleteRepartoRow_(ss, rSheet, String(body.id));
+      return jsonResponse_({ ok: true, id: String(body.id), deleted: deleted });
+    }
+
     return jsonResponse_({ ok: false, error: 'Acción no reconocida: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
@@ -271,13 +348,20 @@ function doPost(e) {
 function onEditTrigger(e) {
   if (!e || !e.range) return;
   const sheet = e.range.getSheet();
-  if (sheet.getName() !== CONFIG.SHEET_NAME) return;
+  const sheetName = sheet.getName();
+  if (sheetName !== CONFIG.SHEET_NAME && sheetName !== CONFIG.REPARTO_SHEET_NAME) return;
 
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(15000)) return;
 
   try {
     const ss = sheet.getParent();
+    if (sheetName === CONFIG.REPARTO_SHEET_NAME) {
+      if (e.range.getColumn() === RCOL.STATUS && e.range.getNumColumns() === 1) return;
+      syncPendingRepartoRowsInternal_(ss, sheet);
+      return;
+    }
+
     const startRow = Math.max(2, e.range.getRow());
     const endRow = e.range.getLastRow();
     if (endRow < 2) return;
@@ -312,8 +396,9 @@ function onChangeTrigger(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
-    if (!sheet) return;
-    syncPendingRowsInternal_(ss, sheet);
+    if (sheet) syncPendingRowsInternal_(ss, sheet);
+    const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
+    if (rSheet) syncPendingRepartoRowsInternal_(ss, rSheet);
   } finally {
     lock.releaseLock();
   }
@@ -331,8 +416,9 @@ function pollSheetChangesTrigger() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
-    if (!sheet) return;
-    syncPendingRowsInternal_(ss, sheet);
+    if (sheet) syncPendingRowsInternal_(ss, sheet);
+    const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
+    if (rSheet) syncPendingRepartoRowsInternal_(ss, rSheet);
   } finally {
     lock.releaseLock();
   }
@@ -431,18 +517,21 @@ function syncPendingNow() {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = getOrCreateMovementsSheet_(ss);
     const synced = syncPendingRowsInternal_(ss, sheet);
+    const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
+    const syncedReparto = rSheet ? syncPendingRepartoRowsInternal_(ss, rSheet) : 0;
+    const total = synced + syncedReparto;
     try {
       SpreadsheetApp.getUi().alert(
         'Sincronización lista',
-        synced > 0
-          ? 'Se sincronizaron ' + synced + ' fila(s) pendiente(s) o editada(s) hacia la web.'
+        total > 0
+          ? 'Se sincronizaron ' + total + ' fila(s) pendiente(s) o editada(s) hacia la web.'
           : 'No había cambios pendientes; todo estaba al día.',
         SpreadsheetApp.getUi().ButtonSet.OK
       );
     } catch (_e) {
       // ignore
     }
-    return synced;
+    return total;
   } finally {
     lock.releaseLock();
   }
@@ -457,16 +546,19 @@ function syncFromFirestore() {
     const movements = firestoreListAll_();
     markWebhookWrite_();
     const count = replaceAllRows_(ss, sheet, movements, 'Firestore');
+    const rSheet = getOrCreateRepartoSheet_(ss);
+    const repartoMovs = firestoreListAllReparto_();
+    const rCount = replaceAllRepartoRows_(ss, rSheet, repartoMovs, 'Firestore');
     try {
       SpreadsheetApp.getUi().alert(
         'Importación completa',
-        'Se importaron ' + count + ' movimiento(s) desde Firestore.',
+        'Se importaron ' + count + ' movimiento(s) y ' + rCount + ' movimiento(s) de Reparto desde Firestore.',
         SpreadsheetApp.getUi().ButtonSet.OK
       );
     } catch (_e) {
       // ignore
     }
-    return count;
+    return count + rCount;
   } finally {
     lock.releaseLock();
   }
@@ -1242,4 +1334,419 @@ function wasRecentWebhookWrite_() {
 
 function jsonResponse_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ========================================================================== *
+ *  SINCRONIZACIÓN DE HOJA "Reparto" (Préstamos entre potes / movimientos)    *
+ * ========================================================================== */
+
+function getOrCreateRepartoSheet_(ss) {
+  let sheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(CONFIG.REPARTO_SHEET_NAME);
+  }
+  const firstCell = String(sheet.getRange(1, 1).getValue() || '').trim();
+  if (firstCell !== REPARTO_HEADERS[0]) {
+    sheet.getRange(1, 1, 1, REPARTO_HEADERS.length).setValues([REPARTO_HEADERS]);
+    applyRepartoSheetFormatting_(sheet);
+  }
+  return sheet;
+}
+
+function applyRepartoSheetFormatting_(sheet) {
+  sheet.getRange(1, 1, 1, REPARTO_HEADERS.length).setValues([REPARTO_HEADERS]);
+  sheet
+    .getRange(1, 1, 1, REPARTO_HEADERS.length)
+    .setFontWeight('bold')
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle');
+  sheet.setFrozenRows(1);
+
+  const widths = [170, 105, 175, 175, 115, 95, 280, 220];
+  widths.forEach(function (w, idx) {
+    sheet.setColumnWidth(idx + 1, w);
+  });
+
+  const dataRowCount = Math.max(1, sheet.getMaxRows() - 1);
+  applyRepartoDataFormatting_(sheet, 2, dataRowCount);
+}
+
+function applyRepartoDataFormatting_(sheet, startRow, numRows) {
+  sheet.getRange(startRow, 1, numRows, REPARTO_HEADERS.length).setBackground(null).setFontWeight('normal').setFontColor('#1b2436');
+  sheet.getRange(startRow, RCOL.ID, numRows, 1).setFontColor('#6b7688').setNumberFormat('@');
+  sheet.getRange(startRow, RCOL.DATE, numRows, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(startRow, RCOL.AMOUNT, numRows, 1).setNumberFormat('#,##0.00');
+  sheet.getRange(startRow, RCOL.STATUS, numRows, 1).setFontColor('#6b7688');
+
+  const accountLabels = REPARTO_ACCOUNTS.map(function (a) {
+    return a.label;
+  });
+  const dvAcc = SpreadsheetApp.newDataValidation().requireValueInList(accountLabels, true).setAllowInvalid(true).build();
+  const dvReponer = SpreadsheetApp.newDataValidation().requireValueInList(['Sí', 'No'], true).setAllowInvalid(true).build();
+
+  sheet.getRange(startRow, RCOL.FROM, numRows, 1).setDataValidation(dvAcc);
+  sheet.getRange(startRow, RCOL.TO, numRows, 1).setDataValidation(dvAcc);
+  sheet.getRange(startRow, RCOL.REPONER, numRows, 1).setDataValidation(dvReponer);
+}
+
+function parseRepartoAccount_(val) {
+  const n = norm_(val);
+  if (!n) return '';
+  for (let i = 0; i < REPARTO_ACCOUNTS.length; i++) {
+    const a = REPARTO_ACCOUNTS[i];
+    if (n === norm_(a.id) || n === norm_(a.label)) return a.id;
+  }
+  const isBinance = n.indexOf('binance') !== -1 || n.indexOf('cripto') !== -1;
+  if (n.indexOf('6614') !== -1) return 'bofa6614';
+  if (n.indexOf('4962') !== -1) return 'bofa4962';
+  if (n.indexOf('usdt') !== -1) return 'usdt';
+  if (n.indexOf('sol') !== -1) return 'sol';
+  if (n.indexOf('eth') !== -1) return 'eth';
+  if (n.indexOf('btc') !== -1) return 'btc';
+  if (n.indexOf('chase') !== -1 && (n.indexOf('mant') !== -1 || n.indexOf('repar') !== -1)) return 'chase_mant';
+  if (n.indexOf('chase') !== -1) return 'chase_ops';
+  if (n.indexOf('efectivo') !== -1 || n.indexOf('tucacas') !== -1 || n === 'cash') return 'efectivo';
+  if (n.indexOf('bolivar') !== -1 || n === 'bs' || n.indexOf('banesco') !== -1 || n.indexOf('bnc') !== -1 || n.indexOf('pago movil') !== -1) {
+    return 'banesco';
+  }
+  if (n.indexOf('ajuste') !== -1 || n.indexOf('saldo inicial') !== -1) return 'ajuste';
+  if (n.indexOf('prestamo') !== -1) return isBinance ? 'usdt' : 'bofa6614';
+  if (n.indexOf('salario') !== -1 || n.indexOf('personal') !== -1) return isBinance ? 'eth' : 'bofa4962';
+  if (n.indexOf('mant') !== -1) return isBinance ? 'sol' : 'chase_mant';
+  if (n.indexOf('operac') !== -1 || n === 'ops') return isBinance ? 'btc' : 'chase_ops';
+  return '';
+}
+
+function repartoRowHasAnyData_(row) {
+  for (let c = RCOL.DATE - 1; c <= RCOL.NOTE - 1; c++) {
+    const v = row[c];
+    if (v !== null && v !== undefined && String(v).trim() !== '') return true;
+  }
+  return false;
+}
+
+function parseRepartoRow_(row, tz) {
+  const missing = [];
+  const fecha = parseDateValue_(row[RCOL.DATE - 1], tz);
+  if (!fecha) missing.push('Fecha (YYYY-MM-DD)');
+
+  const de = parseRepartoAccount_(row[RCOL.FROM - 1]);
+  if (!de) missing.push('De (cuenta)');
+
+  const a = parseRepartoAccount_(row[RCOL.TO - 1]);
+  if (!a || a === 'ajuste') missing.push('A (cuenta)');
+  if (de && a && de === a) missing.push('Cuentas distintas');
+
+  const monto = parseAmount_(row[RCOL.AMOUNT - 1]);
+  if (!(monto > 0)) missing.push('Monto > 0');
+
+  const reponer = parseBoolean_(row[RCOL.REPONER - 1]);
+  const notaRaw = String(row[RCOL.NOTE - 1] || '').trim();
+  const nota = notaRaw || null;
+
+  if (missing.length > 0) {
+    return { error: '⏳ Faltan datos: ' + missing.join(', ') };
+  }
+  return {
+    repartoMov: { fecha: fecha, de: de, a: a, monto: monto, reponer: reponer, nota: nota },
+  };
+}
+
+function repartoFingerprint_(t) {
+  return [
+    String(t.fecha || ''),
+    String(t.de || ''),
+    String(t.a || ''),
+    Number(Number(t.monto || 0).toFixed(2)).toFixed(2),
+    t.reponer ? '1' : '0',
+    String(t.nota || '').trim(),
+  ].join('|');
+}
+
+function repartoMovToRow_(t, source, tz) {
+  return [
+    String(t.id || ''),
+    String(t.fecha || ''),
+    REPARTO_ACCOUNT_LABEL_BY_ID[t.de] || t.de || '',
+    REPARTO_ACCOUNT_LABEL_BY_ID[t.a] || t.a || '',
+    Number(t.monto || 0),
+    t.reponer ? 'Sí' : 'No',
+    t.nota || '',
+    statusStamp_(source, tz),
+  ];
+}
+
+function getOrCreateRepartoStateSheet_(ss) {
+  let state = ss.getSheetByName(CONFIG.REPARTO_STATE_SHEET_NAME);
+  if (!state) {
+    state = ss.insertSheet(CONFIG.REPARTO_STATE_SHEET_NAME);
+    state.getRange(1, 1, 1, 2).setValues([['synced_id', 'fingerprint']]);
+    state.hideSheet();
+  }
+  return state;
+}
+
+function readRepartoStateMap_(ss) {
+  const state = getOrCreateRepartoStateSheet_(ss);
+  const lastRow = state.getLastRow();
+  const map = {};
+  if (lastRow < 2) return map;
+  const vals = state.getRange(2, 1, lastRow - 1, 2).getValues();
+  for (let i = 0; i < vals.length; i++) {
+    const id = String(vals[i][0] || '').trim();
+    if (id) map[id] = String(vals[i][1] || '');
+  }
+  return map;
+}
+
+function saveRepartoStateRows_(ss, rows) {
+  const state = getOrCreateRepartoStateSheet_(ss);
+  const unique = [];
+  const seen = {};
+  for (let i = 0; i < rows.length; i++) {
+    const id = String(rows[i][0] || '').trim();
+    if (id && !seen[id]) {
+      seen[id] = true;
+      unique.push([id, String(rows[i][1] || '')]);
+    }
+  }
+  const lastRow = state.getLastRow();
+  if (lastRow > 1) state.getRange(2, 1, lastRow - 1, 2).clearContent();
+  if (unique.length > 0) {
+    const needed = unique.length + 1;
+    if (needed > state.getMaxRows()) state.insertRowsAfter(state.getMaxRows(), needed - state.getMaxRows());
+    state.getRange(2, 1, unique.length, 2).setValues(unique);
+  }
+}
+
+function saveRepartoStateMap_(ss, map) {
+  saveRepartoStateRows_(
+    ss,
+    Object.keys(map).map(function (id) {
+      return [id, String(map[id] || '')];
+    })
+  );
+}
+
+function firestoreListAllReparto_() {
+  const all = [];
+  let pageToken = '';
+  do {
+    let url = FIRESTORE_REPARTO_BASE + '?pageSize=300';
+    if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+    const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+    const code = res.getResponseCode();
+    if (code < 200 || code >= 300) throw new Error('Firestore GET repartoMovs falló (' + code + ')');
+    const data = JSON.parse(res.getContentText() || '{}');
+    const docs = data.documents || [];
+    for (let i = 0; i < docs.length; i++) {
+      const f = docs[i].fields || {};
+      all.push({
+        id: (docs[i].name || '').split('/').pop(),
+        fecha: decodeValue_(f.fecha) || '',
+        de: decodeValue_(f.de) || '',
+        a: decodeValue_(f.a) || '',
+        monto: Number(decodeValue_(f.monto) || 0),
+        reponer: Boolean(decodeValue_(f.reponer)),
+        nota: decodeValue_(f.nota),
+      });
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+  return all;
+}
+
+function firestorePatchReparto_(docId, t, isNew) {
+  const nowIso = new Date().toISOString();
+  const fields = {
+    fecha: { stringValue: t.fecha },
+    de: { stringValue: t.de },
+    a: { stringValue: t.a },
+    monto: { doubleValue: Number(t.monto) },
+    reponer: { booleanValue: Boolean(t.reponer) },
+    nota: t.nota ? { stringValue: t.nota } : { nullValue: null },
+  };
+  const maskPaths = ['fecha', 'de', 'a', 'monto', 'reponer', 'nota'];
+  if (isNew) {
+    fields.clientCreatedAt = { integerValue: String(Date.now()) };
+    fields.createdAt = { timestampValue: nowIso };
+    maskPaths.push('clientCreatedAt', 'createdAt');
+  }
+  const query = maskPaths
+    .map(function (p) {
+      return 'updateMask.fieldPaths=' + encodeURIComponent(p);
+    })
+    .join('&');
+  const url = FIRESTORE_REPARTO_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const res = UrlFetchApp.fetch(url, {
+    method: 'patch',
+    contentType: 'application/json',
+    payload: JSON.stringify({ fields: fields }),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code >= 200 && code < 300) return { ok: true };
+  return { ok: false, error: 'HTTP ' + code + ' ' + res.getContentText().slice(0, 140) };
+}
+
+function firestoreDeleteReparto_(docId) {
+  const url = FIRESTORE_REPARTO_BASE + '/' + encodeURIComponent(docId);
+  const res = UrlFetchApp.fetch(url, { method: 'delete', muteHttpExceptions: true });
+  const code = res.getResponseCode();
+  return (code >= 200 && code < 300) || code === 404;
+}
+
+function syncPendingRepartoRowsInternal_(ss, sheet) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const stateMap = readRepartoStateMap_(ss);
+  const lastRow = sheet.getLastRow();
+  let syncedCount = 0;
+  let stateChanged = false;
+  const currentIds = {};
+  const nextStateRows = [];
+
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, REPARTO_HEADERS.length).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = i + 2;
+      const row = rows[i];
+      const id = String(row[RCOL.ID - 1] || '').trim();
+      const hasData = repartoRowHasAnyData_(row);
+      const status = String(row[RCOL.STATUS - 1] || '').trim();
+
+      if (!hasData) {
+        if (id) {
+          firestoreDeleteReparto_(id);
+          sheet.getRange(rowNum, RCOL.ID).clearContent();
+          sheet.getRange(rowNum, RCOL.STATUS).clearContent();
+          stateChanged = true;
+        }
+        continue;
+      }
+
+      const parsed = parseRepartoRow_(row, tz);
+      if (parsed.error) {
+        sheet.getRange(rowNum, RCOL.STATUS).setValue(parsed.error);
+        if (id) {
+          currentIds[id] = true;
+          nextStateRows.push([id, stateMap[id] || '']);
+        }
+        continue;
+      }
+
+      const fp = repartoFingerprint_(parsed.repartoMov);
+      const isAlreadySynced = Boolean(id && id in stateMap && stateMap[id] === fp && status.indexOf('✓ Sync') === 0);
+      if (isAlreadySynced) {
+        currentIds[id] = true;
+        nextStateRows.push([id, fp]);
+        continue;
+      }
+
+      const isNew = !id || !(id in stateMap);
+      const docId = id || generateId_();
+      const res = firestorePatchReparto_(docId, parsed.repartoMov, isNew);
+      if (!res.ok) {
+        sheet.getRange(rowNum, RCOL.STATUS).setValue('⚠ Error Firestore: ' + res.error);
+        if (id) {
+          currentIds[id] = true;
+          nextStateRows.push([id, stateMap[id] || '']);
+        }
+        continue;
+      }
+
+      if (!id) sheet.getRange(rowNum, RCOL.ID).setValue(docId);
+      sheet.getRange(rowNum, RCOL.FROM).setValue(REPARTO_ACCOUNT_LABEL_BY_ID[parsed.repartoMov.de] || parsed.repartoMov.de);
+      sheet.getRange(rowNum, RCOL.TO).setValue(REPARTO_ACCOUNT_LABEL_BY_ID[parsed.repartoMov.a] || parsed.repartoMov.a);
+      sheet.getRange(rowNum, RCOL.REPONER).setValue(parsed.repartoMov.reponer ? 'Sí' : 'No');
+      sheet.getRange(rowNum, RCOL.STATUS).setValue(statusStamp_('Sheet', tz));
+
+      syncedCount++;
+      stateChanged = true;
+      currentIds[docId] = true;
+      nextStateRows.push([docId, fp]);
+    }
+  }
+
+  const knownIds = Object.keys(stateMap);
+  for (let k = 0; k < knownIds.length; k++) {
+    const oldId = knownIds[k];
+    if (oldId && !currentIds[oldId]) {
+      firestoreDeleteReparto_(oldId);
+      stateChanged = true;
+    }
+  }
+
+  if (stateChanged || nextStateRows.length !== knownIds.length) {
+    saveRepartoStateRows_(ss, nextStateRows);
+  }
+  return syncedCount;
+}
+
+function upsertRepartoRow_(ss, sheet, t, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const rowValues = repartoMovToRow_(t, source, tz);
+  const existingRow = findRowById_(sheet, String(t.id));
+
+  if (existingRow > 1) {
+    sheet.getRange(existingRow, 1, 1, REPARTO_HEADERS.length).setValues([rowValues]);
+    applyRepartoDataFormatting_(sheet, existingRow, 1);
+    const stateMap = readRepartoStateMap_(ss);
+    stateMap[String(t.id)] = repartoFingerprint_(t);
+    saveRepartoStateMap_(ss, stateMap);
+    return 'updated';
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    sheet.getRange(2, 1, 1, REPARTO_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.insertRowBefore(2);
+    sheet.getRange(2, 1, 1, REPARTO_HEADERS.length).setValues([rowValues]);
+  }
+  applyRepartoDataFormatting_(sheet, 2, 1);
+  const stateMap = readRepartoStateMap_(ss);
+  stateMap[String(t.id)] = repartoFingerprint_(t);
+  saveRepartoStateMap_(ss, stateMap);
+  return 'inserted';
+}
+
+function deleteRepartoRow_(ss, sheet, id) {
+  const existingRow = findRowById_(sheet, id);
+  const stateMap = readRepartoStateMap_(ss);
+  delete stateMap[id];
+  saveRepartoStateMap_(ss, stateMap);
+  if (existingRow > 1) {
+    sheet.deleteRow(existingRow);
+    return true;
+  }
+  return false;
+}
+
+function replaceAllRepartoRows_(ss, sheet, repartoMovs, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const sorted = repartoMovs.slice().sort(function (a, b) {
+    return String(b.fecha || '').localeCompare(String(a.fecha || ''));
+  });
+  const rows = sorted.map(function (t) {
+    return repartoMovToRow_(t, source, tz);
+  });
+  const stateRows = sorted
+    .filter(function (t) {
+      return Boolean(t && t.id);
+    })
+    .map(function (t) {
+      return [String(t.id), repartoFingerprint_(t)];
+    });
+  saveRepartoStateRows_(ss, stateRows);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, REPARTO_HEADERS.length).clearContent();
+  if (rows.length > 0) {
+    const needed = rows.length + 1;
+    if (needed > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needed - sheet.getMaxRows());
+    sheet.getRange(2, 1, rows.length, REPARTO_HEADERS.length).setValues(rows);
+  }
+  applyRepartoSheetFormatting_(sheet);
+  return rows.length;
 }
