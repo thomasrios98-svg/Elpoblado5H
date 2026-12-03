@@ -26,15 +26,15 @@ const AP14="/img/apartamento-14.webp";
 const PEAK=[["2026-02-28","2026-03-03"],["2026-03-29","2026-04-05"],["2026-12-24","2027-01-14"],["2027-02-06","2027-02-09"],["2027-03-25","2027-03-28"]];
 const MID=[["2026-07-01","2026-07-31"],["2026-08-01","2026-09-15"],["2026-12-10","2026-12-23"]];
 // Noches del apartamento con precio especial: [primera noche, última noche, precio].
-const APT_SPECIAL=[["2026-12-20","2027-01-10",200],["2027-02-05","2027-02-09",250],["2027-03-21","2027-03-23",200],["2027-03-24","2027-03-27",250]];
+const APT_SPECIAL=[["2026-12-20","2027-01-10",200],["2027-02-05","2027-02-08",250],["2027-03-21","2027-03-23",200],["2027-03-24","2027-03-27",250]];
 // Bloques que se reservan completos: cualquier estadía que toque una noche debe ir de first a end (check-out).
-const APT_BLOCKS=[{name:"Semana Santa",first:"2027-03-24",end:"2027-03-28"}];
+const APT_BLOCKS=[{name:"Carnaval",first:"2027-02-05",end:"2027-02-09"},{name:"Semana Santa",first:"2027-03-24",end:"2027-03-28"}];
 function aptBlockFix(ci,co){
   for(const b of APT_BLOCKS)if(ci<b.end&&co>b.first&&(ci>b.first||co<b.end))return{...b,ci:ci<b.first?ci:b.first,co:co>b.end?co:b.end};
   return null;
 }
 // El inicio va un día después de la primera noche porque se compara contra el check-out.
-const MIN_STAY_RANGES=[["2027-01-02","2027-01-10",3],["2027-02-06","2027-02-09",4],["2027-03-25","2027-03-27",4]];
+const MIN_STAY_RANGES=[["2027-01-02","2027-01-10",3],["2027-02-06","2027-02-08",4],["2027-03-25","2027-03-27",4]];
 function minStayFor(checkin,checkout){
   if(!checkin||!checkout)return 2;
   const ci=new Date(checkin+"T12:00:00").getTime(),co=new Date(checkout+"T12:00:00").getTime();
@@ -318,7 +318,7 @@ function FAQSection(){
     ["¿Cómo reservo el apartamento o la lancha?","Puedes verificar disponibilidad y hacer tu reserva directamente en elpoblado5h.com. El sistema muestra fechas disponibles en tiempo real. La reserva se confirma por WhatsApp con un depósito del 30%."],
     ["¿Qué lanchas tienen disponibles para Morrocoy?","Ofrecemos dos opciones:\n\nLancha Kichi — capacidad para 7 personas.\nYamaha SX230 — capacidad para 9 personas.\n\nLas tarifas varían según la temporada y el día de la semana."],
     ["¿A qué cayos de Morrocoy puedo ir en lancha?","Desde Tucacas puedes visitar los principales cayos del Parque Nacional Morrocoy: Cayo Sombrero, Cayo Pescadores, Cayo Alemán, Los Juanes, Playa Sur, Tucupido, Boca Seca y más. Puedes visitar hasta 4 cayos en un día."],
-    ["¿Cuántas noches mínimo puedo reservar el apartamento?","El mínimo general es 2 noches. Del 1 al 10 de enero el mínimo es de 3 noches y en Carnaval (5 al 9 de febrero) de 4 noches. Semana Santa se reserva completa, del miércoles 24 al domingo 28 de marzo (4 noches)."],
+    ["¿Cuántas noches mínimo puedo reservar el apartamento?","El mínimo general es 2 noches y del 1 al 10 de enero es de 3 noches. Carnaval (viernes 5 al martes 9 de febrero) y Semana Santa (miércoles 24 al domingo 28 de marzo) se reservan en bloque completo de 4 noches."],
     ["¿Cuál es la política de cancelación?","No se realizan devoluciones del depósito. Si avisas con más de 48 horas de anticipación, puedes reprogramar tu estadía con una penalización de $30. Si avisas con menos de 48 horas, pierdes la reserva."]
   ];
   return React.createElement("div",{style:{border:"1px solid #e2e8f0",borderRadius:14,overflow:"hidden",background:"#fff"}},
@@ -910,7 +910,7 @@ function App(){
                       )}
                       {aptBlock&&(
                         <div style={{background:"#fff7ed",border:"1.5px solid #fed7aa",borderRadius:10,padding:"10px 14px",marginTop:12,fontSize:12,color:"#c2410c",fontWeight:600}}>
-                          ⚠️ {aptBlock.name} se reserva completa: entrada a más tardar el {fmt(aptBlock.first)} y salida el {fmt(aptBlock.end)} ({nightsBetween(aptBlock.first,aptBlock.end)} noches mínimo).
+                          ⚠️ {aptBlock.name} se reserva en bloque completo: entrada a más tardar el {fmt(aptBlock.first)} y salida a partir del {fmt(aptBlock.end)} ({nightsBetween(aptBlock.first,aptBlock.end)} noches mínimo).
                           {aptBlockOk?(
                             <button onClick={()=>{setAf(f=>({...f,checkin:aptBlock.ci,checkout:aptBlock.co}));setCiMode("ci");track("apt_block_adjusted",{block:aptBlock.name});}}
                               style={{display:"block",width:"100%",marginTop:10,padding:"10px 14px",borderRadius:50,border:"none",background:"#0ea5e9",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"Lato,sans-serif"}}>
@@ -924,7 +924,7 @@ function App(){
                       {!aptBlock&&nights>0&&nights<aptMinStay&&(
                         <div style={{background:"#fff7ed",border:"1.5px solid #fed7aa",borderRadius:10,padding:"10px 14px",marginTop:12,fontSize:12,color:"#c2410c",fontWeight:600}}>
                           {aptExtendBlock
-                            ?<>⚠️ El mínimo es <strong>{aptMinStay} noches</strong>, y desde el {fmt(aptExtendBlock.first)} empieza {aptExtendBlock.name}, que se reserva completa hasta el {fmt(aptExtendBlock.end)}</>
+                            ?<>⚠️ El mínimo es <strong>{aptMinStay} noches</strong>, y desde el {fmt(aptExtendBlock.first)} empieza {aptExtendBlock.name}, que se reserva en bloque completo hasta el {fmt(aptExtendBlock.end)}</>
                             :<>⚠️ El mínimo de estadía para estas fechas es <strong>{aptExtendTo?aptExtendNights:aptMinStay} noches</strong> y elegiste {nights}.</>}
                           {aptExtendTo?(
                             <button onClick={()=>{setAf(f=>({...f,checkout:aptExtendTo}));setCiMode("ci");track("apt_min_stay_extended",{from:nights,to:aptExtendNights});}}
