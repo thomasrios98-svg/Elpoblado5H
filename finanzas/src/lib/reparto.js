@@ -111,9 +111,10 @@ function createdMs(mv) {
   return 0; // movimientos viejos o importados sin fecha de creación: no cuentan
 }
 
-/** Cuenta lo fechado desde el inicio del reparto, o creado en la app después de empezar. */
+/** Cuenta lo fechado desde el inicio del reparto (26/11/2026), o fechado el 25/11 y creado después de empezar. */
 export function inReparto(mv) {
-  return (mv.date || '') >= REPARTO.startDate || createdMs(mv) >= START_MS;
+  const d = mv.date || '';
+  return d >= REPARTO.startDate || (d === '2026-11-25' && createdMs(mv) >= START_MS);
 }
 
 /**
