@@ -220,16 +220,20 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingCom
   return { asign, extra: r2(extra), world, cashOwed: null, comp: compTotal > 0 ? comp : null, compTotal, loanRepays };
 }
 
+/** Sección (pre/mant/sal/ops) a la que corresponde un gasto por su categoría/descripción. */
+function expenseSection(mv) {
+  if (mv.category === 'Mantenimiento' || mv.category === 'Reparaciones') return 'mant';
+  if (mv.category === 'Intereses' || mv.category === 'Pago de préstamo') return 'pre';
+  if (/salario/i.test(mv.description || '')) return 'sal';
+  return 'ops';
+}
+
 /** De qué cuenta sale un gasto, según método y categoría. */
 export function expenseAccount(mv) {
   if (mv.category === 'Diferencia cambiaria') return null; // ya está descontado en el reparto
   if (mv.method === 'pago_movil') return 'banesco';
   if (mv.method === 'efectivo') return 'efectivo';
-  let sec = 'ops';
-  if (mv.category === 'Mantenimiento' || mv.category === 'Reparaciones') sec = 'mant';
-  else if (mv.category === 'Intereses' || mv.category === 'Pago de préstamo') sec = 'pre';
-  else if (/salario/i.test(mv.description || '')) sec = 'sal';
-  return WORLD_ACCOUNT[mv.method === 'binance' ? 'binance' : 'zelle'][sec];
+  return WORLD_ACCOUNT[mv.method === 'binance' ? 'binance' : 'zelle'][expenseSection(mv)];
 }
 
 /** Saldos por cuenta, detalle de cada ingreso repartido, efectivo por compensar y préstamos internos por reponer. */
@@ -283,28 +287,46 @@ export function computeReparto(movements, repartoMovs) {
         pendingComp: compAntes,
         pendingLoans: loansAntes,
       });
-      if (res.cashOwed) {
-        pendingComp.pre = r2(pendingComp.pre + res.cashOwed.pre);
-        pendingComp.mant = r2(pendingComp.mant + res.cashOwed.mant);
-        pendingComp.sal = r2(pendingComp.sal + res.cashOwed.sal);
-      } else if (res.comp) {
-        pendingComp.pre = r2(Math.max(0, pendingComp.pre - res.comp.pre));
-        pendingComp.mant = r2(Math.max(0, pendingComp.mant - res.comp.mant));
-        pendingComp.sal = r2(Math.max(0, pendingComp.sal - res.comp.sal));
-      }
-      if (res.loanRepays && res.loanRepays.length > 0) {
-        for (const rep of res.loanRepays) {
-          reduceInternalDebt(pendingLoans, rep.debtor, rep.creditor, rep.amount);
+
+      // Un Pago Móvil sin marcar "Ya lo repartí" sigue en Bolívares (Bs) hasta cambiarlo a Binance.
+      const pendingBs = mv.method === 'pago_movil' && !mv.repartido;
+      if (pendingBs) {
+        balances.banesco += Number(mv.amount || 0);
+      } else {
+        if (res.cashOwed) {
+          pendingComp.pre = r2(pendingComp.pre + res.cashOwed.pre);
+          pendingComp.mant = r2(pendingComp.mant + res.cashOwed.mant);
+          pendingComp.sal = r2(pendingComp.sal + res.cashOwed.sal);
+        } else if (res.comp) {
+          pendingComp.pre = r2(Math.max(0, pendingComp.pre - res.comp.pre));
+          pendingComp.mant = r2(Math.max(0, pendingComp.mant - res.comp.mant));
+          pendingComp.sal = r2(Math.max(0, pendingComp.sal - res.comp.sal));
         }
+        if (res.loanRepays && res.loanRepays.length > 0) {
+          for (const rep of res.loanRepays) {
+            reduceInternalDebt(pendingLoans, rep.debtor, rep.creditor, rep.amount);
+          }
+        }
+        salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
+        for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
       }
-      salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
-      for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
-      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes });
+      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, pendingBs });
     } else if (mv.type === 'expense') {
       const acc = expenseAccount(mv);
       if (!acc) continue;
-      balances[acc] -= Number(mv.amount || 0);
-      expenses.push({ mv, acc });
+      const amt = Number(mv.amount || 0);
+      if (acc === 'banesco') {
+        // Si hay saldo en Bs se usa primero; el resto sale de Binance según la categoría (nunca deja Bs en negativo).
+        const fromBs = r2(Math.min(Math.max(0, balances.banesco), amt));
+        const fromBinance = r2(amt - fromBs);
+        const binanceAcc = WORLD_ACCOUNT.binance[expenseSection(mv)];
+        if (fromBs > 0) balances.banesco -= fromBs;
+        if (fromBinance > 0) balances[binanceAcc] -= fromBinance;
+        expenses.push({ mv, acc: fromBs >= amt ? 'banesco' : fromBs > 0 ? 'banesco' : binanceAcc });
+      } else {
+        balances[acc] -= amt;
+        expenses.push({ mv, acc });
+      }
     }
   }
   for (const k of Object.keys(balances)) balances[k] = r2(balances[k]);
