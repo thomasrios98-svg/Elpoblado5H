@@ -1,4 +1,28 @@
-import { UNITS, PAYMENT_METHODS, activeUnits } from './constants';
+import {
+  UNITS,
+  PAYMENT_METHODS,
+  LIQUIDACION_CATEGORY,
+  activeUnits,
+  isThirdPartyUnit,
+  unitCommissionPct,
+} from './constants.js';
+
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** Ingreso real para El Poblado 5H (en unidades de terceros solo cuenta la comisión). */
+export function businessIncomeOf(mv) {
+  if (mv.type !== 'income') return 0;
+  const amt = Number(mv.amount || 0);
+  if (isThirdPartyUnit(mv.unit)) return r2((amt * unitCommissionPct(mv.unit)) / 100);
+  return amt;
+}
+
+/** Gasto real para El Poblado 5H (en unidades de terceros el propietario asume el 100%). */
+export function businessExpenseOf(mv) {
+  if (mv.type !== 'expense') return 0;
+  if (isThirdPartyUnit(mv.unit)) return 0;
+  return Number(mv.amount || 0);
+}
 
 export function inPeriod(dateStr, { year, month }) {
   if (!dateStr) return false;
@@ -27,9 +51,9 @@ export function sum(movements) {
 }
 
 export function totals(movements) {
-  const income = sum(movements.filter((m) => m.type === 'income'));
-  const expense = sum(movements.filter((m) => m.type === 'expense'));
-  return { income, expense, profit: income - expense };
+  const income = movements.reduce((acc, m) => acc + businessIncomeOf(m), 0);
+  const expense = movements.reduce((acc, m) => acc + businessExpenseOf(m), 0);
+  return { income: r2(income), expense: r2(expense), profit: r2(income - expense) };
 }
 
 /** Saldo por método de pago (histórico completo, no se filtra por periodo). */
@@ -67,13 +91,13 @@ export function computeProfitability(movements) {
   for (const mv of movements) {
     const amt = Number(mv.amount || 0);
     if (mv.type === 'income' && mv.unit) {
-      incomeByUnit[mv.unit] = (incomeByUnit[mv.unit] || 0) + amt;
+      incomeByUnit[mv.unit] = (incomeByUnit[mv.unit] || 0) + businessIncomeOf(mv);
     } else if (mv.type === 'expense') {
       if (mv.scope === 'general') {
         generalExpense += amt;
         const units = activeUnits(mv.date);
         for (const u of units) generalShareByUnit[u.id] += amt / units.length;
-      } else if (mv.unit) {
+      } else if (mv.unit && !isThirdPartyUnit(mv.unit)) {
         individualExpenseByUnit[mv.unit] = (individualExpenseByUnit[mv.unit] || 0) + amt;
       }
     }
@@ -103,15 +127,15 @@ export function groupByMonth(movements) {
     const key = mv.date.slice(0, 7); // YYYY-MM
     if (!map.has(key)) map.set(key, { key, income: 0, expense: 0 });
     const entry = map.get(key);
-    if (mv.type === 'income') entry.income += Number(mv.amount || 0);
-    else entry.expense += Number(mv.amount || 0);
+    if (mv.type === 'income') entry.income = r2(entry.income + businessIncomeOf(mv));
+    else entry.expense = r2(entry.expense + businessExpenseOf(mv));
   }
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export function groupByCategory(movements) {
   const map = new Map();
-  for (const mv of movements.filter((m) => m.type === 'expense')) {
+  for (const mv of movements.filter((m) => m.type === 'expense' && !isThirdPartyUnit(m.unit))) {
     const key = mv.category || 'Sin categoría';
     map.set(key, (map.get(key) || 0) + Number(mv.amount || 0));
   }
@@ -136,10 +160,76 @@ export function groupByUnit(movements) {
   for (const mv of movements) {
     if (!mv.unit || !map.has(mv.unit)) continue;
     const entry = map.get(mv.unit);
-    if (mv.type === 'income') entry.income += Number(mv.amount || 0);
-    else entry.expense += Number(mv.amount || 0);
+    if (mv.type === 'income') entry.income = r2(entry.income + businessIncomeOf(mv));
+    else entry.expense = r2(entry.expense + businessExpenseOf(mv));
   }
   return [...map.values()];
+}
+
+/**
+ * Resumen completo de una unidad de terceros (ej. La Bebada):
+ * facturación bruta 100%, comisión (20%), parte del propietario (80%),
+ * gastos de la lancha (a cargo del propietario), liquidaciones ya entregadas
+ * y saldo neto por pagar al propietario.
+ */
+export function computeThirdPartySummary(movements, unitId = 'bebada') {
+  const commissionPct = unitCommissionPct(unitId) || 20;
+  const own = movements
+    .filter((mv) => mv.unit === unitId)
+    .slice()
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const incomes = [];
+  const expenses = [];
+  const payouts = [];
+
+  let grossIncome = 0;
+  let commission = 0;
+  let ownerShare = 0;
+  let boatExpenses = 0;
+  let ownerPaid = 0;
+
+  for (const mv of own) {
+    const amt = Number(mv.amount || 0);
+    if (mv.type === 'income') {
+      const comm = r2((amt * commissionPct) / 100);
+      const owner = r2(amt - comm);
+      grossIncome += amt;
+      commission += comm;
+      ownerShare += owner;
+      incomes.push({ mv, gross: r2(amt), commission: comm, ownerShare: owner });
+    } else if (mv.type === 'expense') {
+      if (mv.category === LIQUIDACION_CATEGORY) {
+        ownerPaid += amt;
+        payouts.push(mv);
+      } else {
+        boatExpenses += amt;
+        expenses.push(mv);
+      }
+    }
+  }
+
+  grossIncome = r2(grossIncome);
+  commission = r2(commission);
+  ownerShare = r2(ownerShare);
+  boatExpenses = r2(boatExpenses);
+  ownerPaid = r2(ownerPaid);
+  const ownerNet = r2(ownerShare - boatExpenses);
+  const ownerDue = r2(ownerNet - ownerPaid);
+
+  return {
+    commissionPct,
+    grossIncome,
+    commission,
+    ownerShare,
+    boatExpenses,
+    ownerNet,
+    ownerPaid,
+    ownerDue,
+    incomes,
+    expenses,
+    payouts,
+  };
 }
 
 export function availableYears(movements, transfers = []) {

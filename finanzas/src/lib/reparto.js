@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
-import { REPARTO, REPARTO_ACCOUNTS } from './constants.js';
+import { REPARTO, REPARTO_ACCOUNTS, isThirdPartyUnit, unitCommissionPct } from './constants.js';
 
 const START_MS = Date.parse(REPARTO.start);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -153,9 +153,41 @@ export function baseOf(mv) {
 }
 
 /** Reparto de un ingreso. `salarioMes`: salario ya asignado ese mes. `pendingComp`: deuda de efectivo. `pendingLoans`: préstamos entre potes por reponer. */
-export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingComp = null, pendingLoans = null }) {
+export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingComp = null, pendingLoans = null, unit = null }) {
   const world = worldOf(method);
-  if (!(base > 0)) return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [] };
+  if (!(base > 0)) return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null };
+
+  // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo; el 80% queda aparte para el propietario.
+  if (isThirdPartyUnit(unit)) {
+    const commPct = unitCommissionPct(unit) || 20;
+    const commission = r2((base * commPct) / 100);
+    const ownerShare = r2(base - commission);
+    const thirdParty = { unit, commissionPct: commPct, commission, ownerShare };
+    if (world === 'efectivo') {
+      return {
+        asign: { efectivo: commission },
+        extra: 0,
+        world,
+        cashOwed: { pre: commission, mant: 0, sal: 0 },
+        comp: null,
+        compTotal: 0,
+        loanRepays: [],
+        thirdParty,
+      };
+    }
+    const preAcc = world === 'zelle' ? 'bofa6614' : 'usdt';
+    return {
+      asign: commission > 0 ? { [preAcc]: commission } : {},
+      extra: 0,
+      world,
+      cashOwed: null,
+      comp: null,
+      compTotal: 0,
+      loanRepays: [],
+      thirdParty,
+    };
+  }
+
   const pct = REPARTO.pct;
   if (world === 'efectivo') {
     const cashOwed = {
@@ -163,7 +195,7 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingCom
       mant: r2((base * pct.mant) / 100),
       sal: r2((base * pct.sal) / 100),
     };
-    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [] };
+    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [], thirdParty: null };
   }
   const keep = world === 'bs' ? Math.min(Math.max(0, keepUsd), base) : 0;
   const opsOfTotal = (base * pct.ops) / 100;
@@ -217,7 +249,7 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingCom
     asign[k] = r2(asign[k]);
     if (!asign[k]) delete asign[k];
   }
-  return { asign, extra: r2(extra), world, cashOwed: null, comp: compTotal > 0 ? comp : null, compTotal, loanRepays };
+  return { asign, extra: r2(extra), world, cashOwed: null, comp: compTotal > 0 ? comp : null, compTotal, loanRepays, thirdParty: null };
 }
 
 /** Sección (pre/mant/sal/ops) a la que corresponde un gasto por su categoría/descripción. */
@@ -244,6 +276,7 @@ export function computeReparto(movements, repartoMovs) {
   const expenses = [];
   const pendingComp = { pre: 0, mant: 0, sal: 0 };
   const pendingLoans = [];
+  let thirdPartyDue = 0;
 
   const events = [
     ...movements.filter(inReparto).map((mv) => ({ kind: 'mv', date: mv.date || '', ms: createdMs(mv), mv })),
@@ -286,12 +319,17 @@ export function computeReparto(movements, repartoMovs) {
         salarioMes,
         pendingComp: compAntes,
         pendingLoans: loansAntes,
+        unit: mv.unit,
       });
+
+      if (res.thirdParty) {
+        thirdPartyDue = r2(thirdPartyDue + res.thirdParty.ownerShare);
+      }
 
       // Un Pago Móvil sin marcar "Ya lo repartí" sigue en Bolívares (Bs) hasta cambiarlo a Binance.
       const pendingBs = mv.method === 'pago_movil' && !mv.repartido;
       if (pendingBs) {
-        balances.banesco += Number(mv.amount || 0);
+        balances.banesco += res.thirdParty ? res.thirdParty.commission : Number(mv.amount || 0);
       } else {
         if (res.cashOwed) {
           pendingComp.pre = r2(pendingComp.pre + res.cashOwed.pre);
@@ -312,6 +350,11 @@ export function computeReparto(movements, repartoMovs) {
       }
       incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, pendingBs });
     } else if (mv.type === 'expense') {
+      if (isThirdPartyUnit(mv.unit)) {
+        // Los gastos y liquidaciones de La Bebada salen de la parte de Diego, nunca de tus 4 potes.
+        thirdPartyDue = r2(thirdPartyDue - Number(mv.amount || 0));
+        continue;
+      }
       const acc = expenseAccount(mv);
       if (!acc) continue;
       const amt = Number(mv.amount || 0);
@@ -332,7 +375,7 @@ export function computeReparto(movements, repartoMovs) {
   for (const k of Object.keys(balances)) balances[k] = r2(balances[k]);
   const pendingCompTotal = r2(pendingComp.pre + pendingComp.mant + pendingComp.sal);
   const pendingLoansTotal = r2(pendingLoans.reduce((s, l) => s + l.amount, 0));
-  return { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal };
+  return { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal, thirdPartyDue };
 }
 
 export function sectionTotal(balances, sec) {

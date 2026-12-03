@@ -5,9 +5,20 @@ export const UNITS = [
   // `since`: first day the unit shares general expenses. General expenses dated
   // before it are split only among the units that existed then.
   { id: 'lukisea', label: 'Luki Sea', since: '2026-12-15' },
+  // Terceros: El Poblado 5H solo cobra 20% de comisión; el propietario asume el 100% de gastos.
+  { id: 'bebada', label: 'La Bebada', thirdParty: true, commissionPct: 20, owner: 'Diego Martini' },
 ];
 
 export const UNIT_LABELS = Object.fromEntries(UNITS.map((u) => [u.id, u.label]));
+export const UNIT_BY_ID = Object.fromEntries(UNITS.map((u) => [u.id, u]));
+
+export function isThirdPartyUnit(unitId) {
+  return Boolean(unitId && UNIT_BY_ID[unitId]?.thirdParty);
+}
+
+export function unitCommissionPct(unitId) {
+  return Number(UNIT_BY_ID[unitId]?.commissionPct || 0);
+}
 
 export const PAYMENT_METHODS = [
   { id: 'pago_movil', label: 'Pago Móvil' },
@@ -36,8 +47,11 @@ export const EXPENSE_CATEGORIES = [
   'Intereses',
   'Pago de préstamo',
   'Diferencia cambiaria',
+  'Liquidación propietario',
   'Otros',
 ];
+
+export const LIQUIDACION_CATEGORY = 'Liquidación propietario';
 
 export const MOVEMENT_TYPES = [
   { id: 'income', label: 'Ingreso' },
@@ -49,9 +63,9 @@ export const EXPENSE_SCOPES = [
   { id: 'general', label: 'General (se reparte entre las unidades activas)' },
 ];
 
-/** Units active on a given date (YYYY-MM-DD); general expenses are split evenly among them. */
+/** Units active on a given date (YYYY-MM-DD); general expenses are split evenly among owned units only. */
 export function activeUnits(dateStr) {
-  return UNITS.filter((u) => !u.since || !dateStr || dateStr >= u.since);
+  return UNITS.filter((u) => !u.thirdParty && (!u.since || !dateStr || dateStr >= u.since));
 }
 
 /**

@@ -39,9 +39,31 @@ function Move({ acc, amount, why, loan }) {
 }
 
 /** Pasos a seguir para repartir un ingreso (asign = cuenta → monto). */
-function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays }) {
+function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thirdParty }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
+  if (thirdParty) {
+    const preAcc = method === 'efectivo' ? 'efectivo' : method === 'pago_movil' || method === 'binance' ? 'usdt' : 'bofa6614';
+    return (
+      <ol className="rep-steps">
+        <li>
+          Tu comisión ({thirdParty.commissionPct}%) directo a Préstamo:
+          <div className="rep-moves">
+            <Move
+              acc={preAcc}
+              amount={thirdParty.commission}
+              why={method === 'efectivo' ? 'Se compensa a Préstamo en tu próximo cobro digital' : 'Comisión La Bebada → Préstamo'}
+              loan
+            />
+          </div>
+        </li>
+        <li>
+          Parte de Diego ({100 - thirdParty.commissionPct}%): aparta <strong>{formatMoney(thirdParty.ownerShare)}</strong> para{' '}
+          <Link to="/bebada">La Bebada (Diego)</Link>. De ahí salen los gastos de esa lancha y su liquidación.
+        </li>
+      </ol>
+    );
+  }
   if (method === 'efectivo') {
     const owedTotal = cashOwed ? cashOwed.pre + cashOwed.mant + cashOwed.sal : 0;
     return (
@@ -152,6 +174,7 @@ function PendingItem({ item, rates, onDone }) {
           salarioMes: item.salarioMesAntes,
           pendingComp: item.compAntes,
           pendingLoans: item.loansAntes,
+          unit: mv.unit,
         })
       : null
     : item;
@@ -219,6 +242,7 @@ function PendingItem({ item, rates, onDone }) {
           cashOwed={shown.cashOwed}
           compTotal={shown.compTotal}
           loanRepays={shown.loanRepays}
+          thirdParty={shown.thirdParty}
         />
       )}
     </div>
@@ -234,7 +258,7 @@ export default function Reparto() {
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
 
-  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal } = useMemo(
+  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal, thirdPartyDue } = useMemo(
     () => computeReparto(movements, repartoMovs),
     [movements, repartoMovs]
   );
@@ -401,6 +425,12 @@ export default function Reparto() {
               </div>
             ))}
           </div>
+          {thirdPartyDue !== 0 && (
+            <div className="rep-note warn">
+              Apartado para <strong>Diego · La Bebada</strong>: <strong>{formatMoney(thirdPartyDue)}</strong> (fuera de tus 4 potes).{' '}
+              <Link to="/bebada">Ver detalle y liquidar →</Link>
+            </div>
+          )}
           {pendingCompTotal > 0 && (
             <div className="rep-note ok">
               Por compensar de efectivo en Tucacas: <strong>{formatMoney(pendingCompTotal)}</strong> (Préstamo{' '}

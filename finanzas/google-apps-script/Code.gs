@@ -111,6 +111,7 @@ const UNITS = [
   { id: 'kichi', label: 'Kichi' },
   { id: 'yamaha', label: 'Yamaha' },
   { id: 'lukisea', label: 'Luki Sea' },
+  { id: 'bebada', label: 'La Bebada' },
 ];
 
 const PAYMENT_METHODS = [
@@ -138,6 +139,7 @@ const EXPENSE_CATEGORIES = [
   'Intereses',
   'Pago de préstamo',
   'Diferencia cambiaria',
+  'Liquidación propietario',
   'Otros',
 ];
 
@@ -1244,6 +1246,7 @@ function parseUnit_(val) {
       return UNITS[i].id;
     }
   }
+  if (n.indexOf('bebada') !== -1) return 'bebada';
   return '';
 }
 
