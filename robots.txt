@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
+Disallow: /finanzas/
+Disallow: /calendar-sync/
+Disallow: /qr-resenas/
 
 Sitemap: https://www.elpoblado5h.com/sitemap.xml

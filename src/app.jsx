@@ -676,11 +676,11 @@ function App(){
     <div>
       {/* ── HERO ── */}
       <div className="hero">
-        <img className="hero-bg" src={IH} srcSet={`${sm(IH)} 640w, ${IH} 960w`} sizes="100vw" fetchpriority="high" alt="Cayos del Parque Nacional Morrocoy, Tucacas, Venezuela"/>
+        <img className="hero-bg" src={IH} srcSet={`${sm(IH)} 640w, ${IH} 960w`} sizes="100vw" width="960" height="1200" fetchpriority="high" alt="Cayos del Parque Nacional Morrocoy, Tucacas, Venezuela"/>
         <div className="hero-ov"/>
         <div className="hero-c">
-          <img src={IL} alt="El Poblado 5H" style={{width:90,height:90,objectFit:"contain",margin:"0 auto 18px",display:"block",filter:"brightness(0) invert(1)"}}/>
-          <h1 className="bb">EL POBLADO <em>5H</em></h1>
+          <img src={IL} alt="El Poblado 5H" width="90" height="90" style={{width:90,height:90,objectFit:"contain",margin:"0 auto 18px",display:"block",filter:"brightness(0) invert(1)"}}/>
+          <h1 className="bb">EL POBLADO <em>5H</em><span className="sr-only"> — Apartamento vacacional y alquiler de lanchas en Morrocoy, Tucacas</span></h1>
           <p style={{color:"rgba(255,255,255,.8)",fontSize:"clamp(13px,3.5vw,17px)",marginTop:12,fontWeight:300,letterSpacing:.5}}>Alquiler de apartamento y lanchas en Morrocoy, Venezuela</p>
           <a href="https://share.google/HGGOvNkPUME60DJV6" target="_blank" className="badge">📍 Morrocoy, Venezuela</a>
           <div className="cta">
@@ -697,14 +697,14 @@ function App(){
       {/* ── SERVICES PREVIEW ── */}
       <section style={{textAlign:"center",background:"#fff"}}>
         <div className="sec-lbl">Nuestros servicios</div>
-        <div className="bb sec-ttl">TODO PARA TU ESCAPADA</div>
+        <h2 className="bb sec-ttl">TODO PARA TU ESCAPADA</h2>
         <p style={{color:"#64748b",fontSize:14,marginTop:8,maxWidth:520,margin:"8px auto 0"}}>Alquila el apartamento, las lanchas, o los dos juntos para una experiencia completa en Morrocoy.</p>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(300px,1fr))",gap:22,marginTop:36,maxWidth:900,margin:"36px auto 0"}}>
           {/* Apartment card */}
           <div className="bc">
             <AptGallery/>
             <div className="bc-body">
-              <div className="bb" style={{fontSize:26,color:"#0f172a"}}>APARTAMENTO</div>
+              <h3 className="bb" style={{fontSize:26,color:"#0f172a"}}>APARTAMENTO</h3>
               <div style={{fontSize:11,color:"#94a3b8",fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>2 Hab + Mesanina · 7 personas · 2 baños</div><div style={{marginTop:4}}><a href="https://share.google/CI23gtgSK25EgtnZB" target="_blank" style={{fontSize:11,color:"#0ea5e9",textDecoration:"none",display:"inline-flex",alignItems:"center",gap:3}}>📍 Ver ubicación en Maps</a></div>
               <div className="bb" style={{fontSize:32,color:"#0369a1"}}>$135<span style={{fontFamily:"Lato,sans-serif",fontSize:12,color:"#94a3b8",fontWeight:400}}> USD/noche · Temp. Baja</span></div>
               <div style={{fontSize:11,color:"#64748b",marginTop:2}}>Temp. Media: $155 · Alta: desde $180/noche</div>
@@ -717,10 +717,10 @@ function App(){
           </div>
           {/* Boats card */}
           <div className="bc">
-            <img src={sm(IK)} loading="lazy" alt="Lancha Kichi para paseos a los cayos de Morrocoy" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
-            <img src={sm(IY)} loading="lazy" alt="Lancha Yamaha SX230 en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
+            <img src={sm(IK)} width="480" height="640" loading="lazy" alt="Lancha Kichi para paseos a los cayos de Morrocoy" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
+            <img src={sm(IY)} width="480" height="360" loading="lazy" alt="Lancha Yamaha SX230 en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
             <div className="bc-body">
-              <div className="bb" style={{fontSize:26,color:"#0f172a"}}>LANCHAS</div>
+              <h3 className="bb" style={{fontSize:26,color:"#0f172a"}}>LANCHAS</h3>
               <div style={{fontSize:11,color:"#94a3b8",fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Kichi (7 pax) · Yamaha SX230 (9 pax)</div>
               <div className="bb" style={{fontSize:32,color:"#0369a1"}}>$160<span style={{fontFamily:"Lato,sans-serif",fontSize:12,color:"#94a3b8",fontWeight:400}}> USD/día · Kichi Temp. Baja</span></div>
               <div style={{fontSize:11,color:"#64748b",marginTop:2}}>Yamaha desde $260/día · Hasta 4 cayos</div>
@@ -735,7 +735,7 @@ function App(){
         </div>
         {/* Combo CTA */}
         <div style={{margin:"32px auto",maxWidth:600,background:"linear-gradient(135deg,#0c4a6e,#0369a1)",borderRadius:20,padding:"28px 32px",textAlign:"center"}}>
-          <div className="bb" style={{fontSize:28,color:"#fff",marginBottom:8}}>🏠 + ⛵ COMBO COMPLETO</div>
+          <h3 className="bb" style={{fontSize:28,color:"#fff",marginBottom:8}}>🏠 + ⛵ COMBO COMPLETO</h3>
           <p style={{color:"rgba(255,255,255,.8)",fontSize:13,marginBottom:20}}>Reserva el apartamento y las lanchas juntos en una sola solicitud. La experiencia completa de Morrocoy.</p>
           <button onClick={()=>goBook("both")} style={{padding:"14px 40px",borderRadius:50,border:"2px solid rgba(255,255,255,.5)",background:"rgba(255,255,255,.15)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:15,cursor:"pointer",backdropFilter:"blur(8px)"}}>Reservar todo juntos →</button>
         </div>
@@ -745,7 +745,7 @@ function App(){
       <section id="promos" style={{background:"#f8fafc",padding:"48px 24px"}}>
         <div style={{textAlign:"center",marginBottom:32}}>
           <div className="sec-lbl">Ofertas especiales</div>
-          <div className="bb sec-ttl">PROMOCIONES TEMPORADA BAJA</div>
+          <h2 className="bb sec-ttl">PROMOCIONES TEMPORADA BAJA</h2>
           <p style={{color:"#64748b",fontSize:13,marginTop:8,maxWidth:480,margin:"8px auto 0"}}>2 noches en el apartamento + 1 salida en lancha. Solo disponibles en temporada baja.</p>
         </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:20,maxWidth:700,margin:"32px auto 0"}}>
