@@ -420,14 +420,33 @@ function App(){
     if(typeof fbq==="function"){FB_EVENTS[ev]?fbq("track",FB_EVENTS[ev],p):fbq("trackCustom",ev,p);}
   };
   const goBook=(m)=>{track("booking_started",{booking_type:m});setMode(m);setPage("book");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
-  // Service pages link to /#reservar-apartamento, /#reservar-lancha or /#reservar-combo to open the wizard directly.
+  // Service pages & direct links: /#reservar-apartamento, /#reservar-lancha, /#reservar-combo, /#promo-kichi, /#promo-yamaha, /#promos
   useEffect(()=>{
-    const m={"#reservar-apartamento":"apt","#reservar-lancha":"boat","#reservar-combo":"both"}[location.hash];
-    if(!m)return;
-    goBook(m);
-    // goBook's smooth scroll gets lost while the page is still loading; jump again once it has.
-    const go=()=>setTimeout(()=>ref.current?.scrollIntoView(),100);
-    if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
+    const openFromHash=()=>{
+      const h=(location.hash||"").toLowerCase();
+      if(h==="#promos"){
+        const go=()=>setTimeout(()=>document.getElementById("promos")?.scrollIntoView({behavior:"smooth"}),100);
+        if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
+        return;
+      }
+      const promoId={"#promo-kichi":"kichi","#promo-yamaha":"yamaha"}[h];
+      if(promoId){
+        track("booking_started",{booking_type:"both",promo_id:promoId});
+        setSelectedPromo(promoId);setMode("both");setPage("book");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});
+        const go=()=>setTimeout(()=>ref.current?.scrollIntoView(),100);
+        if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
+        return;
+      }
+      const m={"#reservar-apartamento":"apt","#reservar-lancha":"boat","#reservar-combo":"both"}[h];
+      if(!m)return;
+      goBook(m);
+      // goBook's smooth scroll gets lost while the page is still loading; jump again once it has.
+      const go=()=>setTimeout(()=>ref.current?.scrollIntoView(),100);
+      if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
+    };
+    openFromHash();
+    window.addEventListener("hashchange",openFromHash);
+    return()=>window.removeEventListener("hashchange",openFromHash);
   },[]);
 
   // Apartment helpers
@@ -608,17 +627,21 @@ function App(){
   const isDesktop=()=>!/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
   const submitEmail=()=>{
     const msg=buildMsg();
-    track("email_sent",{booking_type:mode,total_usd:grandTotal,value:grandTotal,currency:"USD"});
+    const finalTotal=activePromo?promoTotal:grandTotal;
+    const finalDeposit=activePromo?promoDeposit:grandDeposit;
+    track("email_sent",{booking_type:mode,total_usd:finalTotal,value:finalTotal,currency:"USD"});
     const subject=encodeURIComponent("Reserva El Poblado 5H");
     const body=encodeURIComponent(msg);
     window.open(`mailto:elpoblado5h@gmail.com?subject=${subject}&body=${body}`,"_blank");
-    setLastDep(grandDeposit);setDone(true);
+    setLastDep(finalDeposit);setDone(true);
   };
   const submit=()=>{
     const msg=buildMsg();
-    track("whatsapp_sent",{booking_type:mode,total_usd:grandTotal,value:grandTotal,currency:"USD"});
+    const finalTotal=activePromo?promoTotal:grandTotal;
+    const finalDeposit=activePromo?promoDeposit:grandDeposit;
+    track("whatsapp_sent",{booking_type:mode,total_usd:finalTotal,value:finalTotal,currency:"USD"});
     window.open(`https://wa.me/${WA}?text=${encodeURIComponent(msg)}`,"_blank");
-    setLastDep(grandDeposit);setDone(true);
+    setLastDep(finalDeposit);setDone(true);
   };
 
   // ── CURRENT PHASE ──────────────────────────────────────────────────────────
@@ -719,7 +742,7 @@ function App(){
       </section>
 
       {/* ── PROMOCIONES ── */}
-      <section style={{background:"#f8fafc",padding:"48px 24px"}}>
+      <section id="promos" style={{background:"#f8fafc",padding:"48px 24px"}}>
         <div style={{textAlign:"center",marginBottom:32}}>
           <div className="sec-lbl">Ofertas especiales</div>
           <div className="bb sec-ttl">PROMOCIONES TEMPORADA BAJA</div>
@@ -1324,8 +1347,8 @@ function App(){
                         ))}
                         {bf.boats.map(bid=>{const b=BOATS[bid],dates=bf.dates[bid]||[];if(!dates.length)return null;return(<div key={bid}><div style={{fontSize:9,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",padding:"4px 0 2px"}}>⛵ {b.name}</div>{dates.map(ds=>{const pr=b.price(ds,bf.pax[bid]);return pr?<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)]}}>{SL[getSeason(ds)]}</span></span><span>${pr.p}</span></div>:null;})}</div>);})}
                         {bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)).map(id=>{const e=dynExtras.find(x=>x.id===id);return e?<div key={id} className="pr"><span>{e.label}×{e.qty}{e.note?` (${e.note})`:""}</span><span>${e.price*e.qty}</span></div>:null;})}
-                        <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total</span><div className="ptnum bb">${grandTotal} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
-                        <div className="dep">✓ Anticipo: ${grandDeposit} USD (30%)</div>
+                        <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total</span><div className="ptnum bb">${activePromo?promoTotal:grandTotal} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
+                        <div className="dep">✓ Anticipo: ${activePromo?promoDeposit:grandDeposit} USD (30%)</div>
                       </div>
                       <div style={{display:"flex",justifyContent:"space-between",marginTop:8}}>
                         <button className="btn-back" onClick={()=>mode==="boat"?setBoatStep(3):setBoatStep(1)}>← Atrás</button>
