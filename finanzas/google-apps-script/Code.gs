@@ -1435,7 +1435,7 @@ function parseRepartoRow_(row, tz) {
   if (!de) missing.push('De (cuenta)');
 
   const a = parseRepartoAccount_(row[RCOL.TO - 1]);
-  if (!a || a === 'ajuste') missing.push('A (cuenta)');
+  if (!a) missing.push('A (cuenta)');
   if (de && a && de === a) missing.push('Cuentas distintas');
 
   const monto = parseAmount_(row[RCOL.AMOUNT - 1]);

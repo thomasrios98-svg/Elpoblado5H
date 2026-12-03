@@ -265,7 +265,7 @@ export default function Reparto() {
           m.date >= from &&
           m.date <= today &&
           (WEEKLY_CATEGORIES.includes(m.category) ||
-            (m.category === 'Personal' && !/salario/i.test(m.description || '')))
+            (m.category === 'Personal' && !/salario|gastos personales/i.test(m.description || '')))
       )
       .reduce((s, m) => s + Number(m.amount || 0), 0);
     return total / 4;
@@ -457,6 +457,7 @@ export default function Reparto() {
           <div className="field">
             <label>A</label>
             <select value={mv.a} onChange={(e) => setMv({ ...mv, a: e.target.value })}>
+              <option value={REPARTO_AJUSTE}>Ajuste / retiro (bajar saldo)</option>
               {REPARTO_ACCOUNTS.map((a) => (
                 <option key={a.id} value={a.id}>{a.label} · {SEC_LABEL[a.sec]}</option>
               ))}
@@ -545,8 +546,8 @@ export default function Reparto() {
                         <>
                           <td>
                             <span className="badge general">
-                              {row.t.de === REPARTO_AJUSTE
-                                ? 'Saldo inicial'
+                              {row.t.de === REPARTO_AJUSTE || row.t.a === REPARTO_AJUSTE
+                                ? 'Ajuste'
                                 : row.t.reponer
                                   ? 'Préstamo interno'
                                   : 'Movió'}
