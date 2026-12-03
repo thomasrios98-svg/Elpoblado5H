@@ -56,6 +56,13 @@ export default function Bebada() {
     }
     lines.push(`• *Saldo por transferir a Diego: ${formatMoney(summary.ownerDue)}*`);
 
+    if (summary.byMethod.length > 0) {
+      lines.push('', '*Por método de pago:*');
+      for (const m of summary.byMethod) {
+        const label = METHOD_LABELS[m.method] || m.method;
+        lines.push(`- ${label}: cobrado ${formatMoney(m.grossIncome)} · gastos -${formatMoney(m.boatExpenses)} · neto Diego ${formatMoney(m.netDue)}`);
+      }
+    }
     if (summary.incomes.length > 0) {
       lines.push('', '*Detalle de salidas:*');
       for (const item of summary.incomes) {
@@ -278,6 +285,50 @@ export default function Bebada() {
             </p>
           )}
         </form>
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div className="section-title">Desglose por método de pago</div>
+        {summary.byMethod.length === 0 ? (
+          <div className="empty-state">Sin movimientos en este periodo.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Método</th>
+                  <th style={{ textAlign: 'right' }}>Cobrado (100%)</th>
+                  <th style={{ textAlign: 'right' }}>Tu {summary.commissionPct}%</th>
+                  <th style={{ textAlign: 'right' }}>Diego {100 - summary.commissionPct}%</th>
+                  <th style={{ textAlign: 'right' }}>Gastos</th>
+                  <th style={{ textAlign: 'right' }}>Entregado</th>
+                  <th style={{ textAlign: 'right' }}>Neto Diego</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.byMethod.map((m) => (
+                  <tr key={m.method}>
+                    <td style={{ fontWeight: 600 }}>{METHOD_LABELS[m.method] || m.method}</td>
+                    <td style={{ textAlign: 'right' }}>{formatMoney(m.grossIncome)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--income)' }}>{formatMoney(m.commission)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatMoney(m.ownerShare)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--expense)' }}>-{formatMoney(m.boatExpenses)}</td>
+                    <td style={{ textAlign: 'right' }}>-{formatMoney(m.ownerPaid)}</td>
+                    <td
+                      style={{
+                        textAlign: 'right',
+                        fontWeight: 700,
+                        color: m.netDue > 0 ? 'var(--expense)' : 'var(--income)',
+                      }}
+                    >
+                      {formatMoney(m.netDue)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>

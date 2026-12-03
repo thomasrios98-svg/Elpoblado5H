@@ -182,6 +182,12 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
   const incomes = [];
   const expenses = [];
   const payouts = [];
+  const byMethodMap = new Map(
+    PAYMENT_METHODS.map((m) => [
+      m.id,
+      { method: m.id, grossIncome: 0, commission: 0, ownerShare: 0, boatExpenses: 0, ownerPaid: 0, netDue: 0 },
+    ])
+  );
 
   let grossIncome = 0;
   let commission = 0;
@@ -191,23 +197,40 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
 
   for (const mv of own) {
     const amt = Number(mv.amount || 0);
+    const mKey = mv.method || 'otros';
+    if (!byMethodMap.has(mKey)) {
+      byMethodMap.set(mKey, { method: mKey, grossIncome: 0, commission: 0, ownerShare: 0, boatExpenses: 0, ownerPaid: 0, netDue: 0 });
+    }
+    const mRow = byMethodMap.get(mKey);
     if (mv.type === 'income') {
       const comm = r2((amt * commissionPct) / 100);
       const owner = r2(amt - comm);
       grossIncome += amt;
       commission += comm;
       ownerShare += owner;
+      mRow.grossIncome = r2(mRow.grossIncome + amt);
+      mRow.commission = r2(mRow.commission + comm);
+      mRow.ownerShare = r2(mRow.ownerShare + owner);
       incomes.push({ mv, gross: r2(amt), commission: comm, ownerShare: owner });
     } else if (mv.type === 'expense') {
       if (mv.category === LIQUIDACION_CATEGORY) {
         ownerPaid += amt;
+        mRow.ownerPaid = r2(mRow.ownerPaid + amt);
         payouts.push(mv);
       } else {
         boatExpenses += amt;
+        mRow.boatExpenses = r2(mRow.boatExpenses + amt);
         expenses.push(mv);
       }
     }
   }
+
+  const byMethod = [...byMethodMap.values()]
+    .map((m) => ({
+      ...m,
+      netDue: r2(m.ownerShare - m.boatExpenses - m.ownerPaid),
+    }))
+    .filter((m) => m.grossIncome > 0 || m.boatExpenses > 0 || m.ownerPaid > 0);
 
   grossIncome = r2(grossIncome);
   commission = r2(commission);
@@ -229,6 +252,7 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
     incomes,
     expenses,
     payouts,
+    byMethod,
   };
 }
 
