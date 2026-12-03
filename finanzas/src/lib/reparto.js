@@ -295,7 +295,7 @@ export function allocate({
 
 /** Sección (pre/mant/sal/ops) a la que corresponde un gasto por su categoría/descripción. */
 function expenseSection(mv) {
-  if (mv.category === 'Mantenimiento' || mv.category === 'Reparaciones') return 'mant';
+  if (mv.category === 'Mantenimiento' || mv.category === 'Reparaciones' || mv.category === 'Limpieza') return 'mant';
   if (mv.category === 'Intereses' || mv.category === 'Pago de préstamo') return 'pre';
   if (/salario/i.test(mv.description || '')) return 'sal';
   return 'ops';

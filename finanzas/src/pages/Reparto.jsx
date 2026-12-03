@@ -480,7 +480,7 @@ export default function Reparto() {
           )}
           <p className="text-muted" style={{ fontSize: 12, marginBottom: 0 }}>
             Los gastos de Movimientos se descuentan solos: efectivo de Tucacas; Bs de Bolívares (Bs) si hay saldo sin cambiar a Binance y el
-            resto automático de Binance; Binance y Zelle de la sección según la categoría (Mantenimiento/Reparaciones → mantenimiento,
+            resto automático de Binance; Binance y Zelle de la sección según la categoría (Mantenimiento/Reparaciones/Limpieza → mantenimiento,
             Intereses/Pago de préstamo → préstamo, "salario" → salario, lo demás → operación).
           </p>
         </div>
