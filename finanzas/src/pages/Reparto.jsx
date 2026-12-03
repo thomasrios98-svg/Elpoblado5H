@@ -57,9 +57,19 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
             />
           </div>
         </li>
+        {thirdParty.reimbTotal > 0 && (
+          <li>
+            Reembolso de gastos que le adelantaste a Diego ({formatMoney(thirdParty.reimbTotal)}):
+            <div className="rep-moves">
+              {thirdParty.reimb.map((r, idx) => (
+                <Move key={idx} acc={r.acc} amount={r.amount} why={`Devolver a ${SEC_LABEL[r.sec]}`} />
+              ))}
+            </div>
+          </li>
+        )}
         <li>
-          Parte de Diego ({100 - thirdParty.commissionPct}%): aparta <strong>{formatMoney(thirdParty.ownerShare)}</strong> para{' '}
-          <Link to="/bebada">La Bebada (Diego)</Link>. De ahí salen los gastos de esa lancha y su liquidación.
+          Parte neta para Diego: aparta <strong>{formatMoney(thirdParty.ownerNetForDiego)}</strong> para{' '}
+          <Link to="/bebada">La Bebada (Diego)</Link>.
         </li>
       </ol>
     );
@@ -175,6 +185,7 @@ function PendingItem({ item, rates, onDone }) {
           pendingComp: item.compAntes,
           pendingLoans: item.loansAntes,
           unit: mv.unit,
+          pendingThirdPartyAdv: item.thirdPartyAdvAntes,
         })
       : null
     : item;
@@ -425,10 +436,16 @@ export default function Reparto() {
               </div>
             ))}
           </div>
-          {thirdPartyDue !== 0 && (
+          {thirdPartyDue > 0 && (
             <div className="rep-note warn">
               Apartado para <strong>Diego · La Bebada</strong>: <strong>{formatMoney(thirdPartyDue)}</strong> (fuera de tus 4 potes).{' '}
               <Link to="/bebada">Ver detalle y liquidar →</Link>
+            </div>
+          )}
+          {thirdPartyDue < 0 && (
+            <div className="rep-note ok">
+              <strong>Diego (La Bebada)</strong> te debe <strong>{formatMoney(Math.abs(thirdPartyDue))}</strong> por gastos
+              adelantados. Se te devuelve solo en el próximo cobro de La Bebada. <Link to="/bebada">Ver detalle →</Link>
             </div>
           )}
           {pendingCompTotal > 0 && (

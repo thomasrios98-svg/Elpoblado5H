@@ -152,23 +152,59 @@ export function baseOf(mv) {
   return Number(mv.amount || 0);
 }
 
+/** Toma reembolsos de adelantos a terceros (La Bebada) usando la parte del propietario (`ownerShare`). */
+function takeThirdPartyReimbursements(pendingAdv, ownerShare, world) {
+  const reimb = [];
+  if (!pendingAdv || !(ownerShare > 0)) return { reimb, total: 0 };
+  let rem = r2(ownerShare);
+  let total = 0;
+  for (const sec of ['ops', 'mant', 'pre', 'sal']) {
+    const owed = r2(pendingAdv[sec] || 0);
+    if (!(owed > 0) || !(rem > 0)) continue;
+    const pay = r2(Math.min(rem, owed));
+    if (!(pay > 0)) continue;
+    const acc = world === 'efectivo' ? 'efectivo' : WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'][sec];
+    reimb.push({ sec, acc, amount: pay });
+    rem = r2(rem - pay);
+    total = r2(total + pay);
+  }
+  return { reimb, total };
+}
+
 /** Reparto de un ingreso. `salarioMes`: salario ya asignado ese mes. `pendingComp`: deuda de efectivo. `pendingLoans`: préstamos entre potes por reponer. */
-export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingComp = null, pendingLoans = null, unit = null }) {
+export function allocate({
+  method,
+  base,
+  keepUsd = 0,
+  salarioMes = 0,
+  pendingComp = null,
+  pendingLoans = null,
+  unit = null,
+  pendingThirdPartyAdv = null,
+}) {
   const world = worldOf(method);
   if (!(base > 0)) return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null };
 
-  // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo; el 80% queda aparte para el propietario.
+  // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo;
+  // si adelantaste gastos de la lancha, se te reembolsan primero de la parte de Diego (80%).
   if (isThirdPartyUnit(unit)) {
     const commPct = unitCommissionPct(unit) || 20;
     const commission = r2((base * commPct) / 100);
     const ownerShare = r2(base - commission);
-    const thirdParty = { unit, commissionPct: commPct, commission, ownerShare };
+    const { reimb, total: reimbTotal } = takeThirdPartyReimbursements(pendingThirdPartyAdv, ownerShare, world);
+    const ownerNetForDiego = r2(ownerShare - reimbTotal);
+    const thirdParty = { unit, commissionPct: commPct, commission, ownerShare, reimb, reimbTotal, ownerNetForDiego };
+
     if (world === 'efectivo') {
+      const cashOwed = { pre: commission, mant: 0, sal: 0 };
+      for (const r of reimb) {
+        if (r.sec in cashOwed) cashOwed[r.sec] = r2(cashOwed[r.sec] + r.amount);
+      }
       return {
-        asign: { efectivo: commission },
+        asign: { efectivo: r2(commission + reimbTotal) },
         extra: 0,
         world,
-        cashOwed: { pre: commission, mant: 0, sal: 0 },
+        cashOwed,
         comp: null,
         compTotal: 0,
         loanRepays: [],
@@ -176,8 +212,13 @@ export function allocate({ method, base, keepUsd = 0, salarioMes = 0, pendingCom
       };
     }
     const preAcc = world === 'zelle' ? 'bofa6614' : 'usdt';
+    const asign = {};
+    if (commission > 0) asign[preAcc] = commission;
+    for (const r of reimb) {
+      asign[r.acc] = r2((asign[r.acc] || 0) + r.amount);
+    }
     return {
-      asign: commission > 0 ? { [preAcc]: commission } : {},
+      asign,
       extra: 0,
       world,
       cashOwed: null,
@@ -276,6 +317,7 @@ export function computeReparto(movements, repartoMovs) {
   const expenses = [];
   const pendingComp = { pre: 0, mant: 0, sal: 0 };
   const pendingLoans = [];
+  const pendingThirdPartyAdv = { ops: 0, mant: 0, pre: 0, sal: 0 };
   let thirdPartyDue = 0;
 
   const events = [
@@ -312,6 +354,7 @@ export function computeReparto(movements, repartoMovs) {
       const salarioMes = salByMonth[month] || 0;
       const compAntes = { ...pendingComp };
       const loansAntes = pendingLoans.map((l) => ({ ...l }));
+      const thirdPartyAdvAntes = { ...pendingThirdPartyAdv };
       const res = allocate({
         method: mv.method,
         base: baseOf(mv),
@@ -320,6 +363,7 @@ export function computeReparto(movements, repartoMovs) {
         pendingComp: compAntes,
         pendingLoans: loansAntes,
         unit: mv.unit,
+        pendingThirdPartyAdv: thirdPartyAdvAntes,
       });
 
       if (res.thirdParty) {
@@ -329,8 +373,13 @@ export function computeReparto(movements, repartoMovs) {
       // Un Pago Móvil sin marcar "Ya lo repartí" sigue en Bolívares (Bs) hasta cambiarlo a Binance.
       const pendingBs = mv.method === 'pago_movil' && !mv.repartido;
       if (pendingBs) {
-        balances.banesco += res.thirdParty ? res.thirdParty.commission : Number(mv.amount || 0);
+        balances.banesco += res.thirdParty ? r2(res.thirdParty.commission + res.thirdParty.reimbTotal) : Number(mv.amount || 0);
       } else {
+        if (res.thirdParty && res.thirdParty.reimb.length > 0) {
+          for (const r of res.thirdParty.reimb) {
+            pendingThirdPartyAdv[r.sec] = r2(Math.max(0, pendingThirdPartyAdv[r.sec] - r.amount));
+          }
+        }
         if (res.cashOwed) {
           pendingComp.pre = r2(pendingComp.pre + res.cashOwed.pre);
           pendingComp.mant = r2(pendingComp.mant + res.cashOwed.mant);
@@ -348,16 +397,37 @@ export function computeReparto(movements, repartoMovs) {
         salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
         for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
       }
-      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, pendingBs });
+      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, thirdPartyAdvAntes, pendingBs });
     } else if (mv.type === 'expense') {
+      const amt = Number(mv.amount || 0);
       if (isThirdPartyUnit(mv.unit)) {
-        // Los gastos y liquidaciones de La Bebada salen de la parte de Diego, nunca de tus 4 potes.
-        thirdPartyDue = r2(thirdPartyDue - Number(mv.amount || 0));
+        // Primero sale de lo acumulado de Diego; si Diego no tiene saldo suficiente,
+        // el adelanto sale de tu cuenta real y queda anotado para reembolsarse solo.
+        const fromDiego = r2(Math.min(Math.max(0, thirdPartyDue), amt));
+        const advance = r2(amt - fromDiego);
+        thirdPartyDue = r2(thirdPartyDue - amt);
+        if (advance > 0) {
+          const acc = expenseAccount(mv);
+          if (acc) {
+            const sec = expenseSection(mv);
+            if (acc === 'banesco') {
+              const fromBs = r2(Math.min(Math.max(0, balances.banesco), advance));
+              const fromBinance = r2(advance - fromBs);
+              const binanceAcc = WORLD_ACCOUNT.binance[sec];
+              if (fromBs > 0) balances.banesco -= fromBs;
+              if (fromBinance > 0) balances[binanceAcc] -= fromBinance;
+              expenses.push({ mv, acc: fromBs >= advance ? 'banesco' : binanceAcc });
+            } else {
+              balances[acc] -= advance;
+              expenses.push({ mv, acc });
+            }
+            pendingThirdPartyAdv[sec] = r2((pendingThirdPartyAdv[sec] || 0) + advance);
+          }
+        }
         continue;
       }
       const acc = expenseAccount(mv);
       if (!acc) continue;
-      const amt = Number(mv.amount || 0);
       if (acc === 'banesco') {
         // Si hay saldo en Bs se usa primero; el resto sale de Binance según la categoría (nunca deja Bs en negativo).
         const fromBs = r2(Math.min(Math.max(0, balances.banesco), amt));
