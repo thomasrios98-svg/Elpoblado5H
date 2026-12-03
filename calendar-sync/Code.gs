@@ -1,0 +1,389 @@
+/**
+ * El Poblado 5H — Sincronización automática de Calendario (Azul → Naranja)
+ * =========================================================================
+ * Permite controlar TODA la disponibilidad de elpoblado5h.com desde Gemini
+ * o Apple Calendar (calendario principal / Azul), reflejando automáticamente
+ * cada alta, cambio de fecha o cancelación en el calendario público (Naranja).
+ *
+ * Qué hace:
+ *  - Lee tu calendario principal (Azul) desde ayer hasta +365 días.
+ *  - Filtra ÚNICAMENTE reservas/salidas de El Poblado 5H:
+ *      · Apartamento 5H  → "Reserva apto 5H"
+ *      · Lancha Kichi    → "Salida Kichi"
+ *      · Yamaha SX230    → "Salida Yamaha"
+ *      · Luki Sea        → "Salida Luki Sea"
+ *  - Ignora eventos personales, recordatorios y mantenimiento.
+ *  - Limpia nombres de clientes, notas y ubicación antes de escribir en el
+ *    calendario Naranja (que es público para la web).
+ *  - Crea, actualiza y borra automáticamente en Naranja para que nunca haya
+ *    duplicados ni fechas descuadradas.
+ *
+ * Instalación (una sola vez en https://script.google.com):
+ *  1. Crea un proyecto nuevo (ej. "El Poblado 5H - Sync Calendario").
+ *  2. Pega este código completo y guarda (Cmd/Ctrl + S).
+ *  3. (Opcional) Ejecuta "vistaPrevia" para ver en el registro qué cambios haría.
+ *  4. Ejecuta "activarSincronizacion" y acepta los permisos de Google Calendar.
+ */
+
+const CONFIG = {
+  // Calendario público "Reservas El Poblado 5H" (Naranja) que lee elpoblado5h.com
+  ORANGE_CALENDAR_ID:
+    'e750ab27eac1f7b000b8d02fc0345135af3648636724bd82ca2c084c743fbb08@group.calendar.google.com',
+
+  // Ventana de sincronización (en días respecto a hoy)
+  DAYS_PAST: 1,
+  DAYS_FUTURE: 365,
+
+  // Palabras que indican eventos internos/personales que NO deben bloquear la web
+  EXCLUDE_REGEX:
+    /aceite|mantenim|cambio|recordatorio|reparac|mec[aá]nic|taller|an[aá]lisis|cuota|pr[eé]stamo|inter[eé]s|factura|mensualidad|suscripci[oó]n/i,
+};
+
+/* ========================================================================== *
+ *  FUNCIONES PRINCIPALES (ejecuables desde el menú superior de Apps Script)  *
+ * ========================================================================== */
+
+/**
+ * Ejecuta esto UNA SOLA VEZ para instalar los disparadores automáticos:
+ *  1. Tiempo real: al crear, editar o borrar cualquier evento en tu calendario Azul.
+ *  2. Respaldo: cada 5 minutos por seguridad.
+ * También ejecuta la primera sincronización de inmediato.
+ */
+function activarSincronizacion() {
+  desactivarSincronizacion();
+
+  const userEmail = Session.getEffectiveUser().getEmail();
+
+  // 1) Trigger en tiempo real al modificar tu calendario principal (Azul)
+  ScriptApp.newTrigger('syncAzulANaranja')
+    .forUserCalendar(userEmail)
+    .onEventUpdated()
+    .create();
+
+  // 2) Trigger de respaldo cada 5 minutos
+  ScriptApp.newTrigger('syncAzulANaranja')
+    .timeBased()
+    .everyMinutes(5)
+    .create();
+
+  Logger.log('✅ Triggers instalados para: ' + userEmail);
+  syncAzulANaranja();
+}
+
+/**
+ * Elimina los triggers automáticos si alguna vez quieres pausar la sincronización.
+ */
+function desactivarSincronizacion() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncAzulANaranja') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  Logger.log('Triggers previos eliminados (' + triggers.length + ').');
+}
+
+/**
+ * Simula la sincronización SIN modificar el calendario Naranja.
+ * Revisa el Registro de ejecución (Execution log) para verificar qué crearía o borraría.
+ */
+function vistaPrevia() {
+  runSync_(true);
+}
+
+/**
+ * Sincroniza ahora mismo Azul → Naranja (también la ejecutan los triggers).
+ */
+function syncAzulANaranja() {
+  runSync_(false);
+}
+
+/**
+ * Audita todos los eventos de Azul y Naranja (hoy a +365 días) sin modificar nada.
+ * Muestra qué eventos de Azul SÍ pasaron a Naranja, cuáles fueron IGNORADOS y qué
+ * fechas exactas quedan bloqueadas en el calendario Naranja (elpoblado5h.com).
+ */
+function auditarCalendarios() {
+  const blueCal = CalendarApp.getDefaultCalendar();
+  const orangeCal = CalendarApp.getCalendarById(CONFIG.ORANGE_CALENDAR_ID);
+  if (!orangeCal) throw new Error('No se encontró el calendario Naranja.');
+
+  const tz = blueCal.getTimeZone() || 'America/Caracas';
+  const now = new Date();
+  const windowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const windowEnd = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + CONFIG.DAYS_FUTURE,
+    23,
+    59,
+    59
+  );
+
+  const blueEvents = blueCal.getEvents(windowStart, windowEnd);
+  const synced = [];
+  const ignored = [];
+
+  blueEvents.forEach(function (ev) {
+    const raw = (ev.getTitle() || '').trim();
+    const desc = (ev.getDescription() || '').trim();
+    const isAllDay = ev.isAllDayEvent();
+    const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+    const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+    const rng = formatSummaryRange_(isAllDay, start, end, tz);
+    const clean = buildCleanTitle_(raw, desc);
+    if (clean) {
+      synced.push('  ✓ ' + rng + ' | Azul: "' + raw + '" → Naranja: "' + clean + '"');
+    } else {
+      const reason = CONFIG.EXCLUDE_REGEX.test(raw) ? 'excluido por filtro' : 'sin unidad reconocida';
+      ignored.push('  ✗ ' + rng + ' | Azul: "' + raw + '" (' + reason + ')');
+    }
+  });
+
+  const orangeEvents = orangeCal.getEvents(windowStart, windowEnd);
+  const orangeLines = orangeEvents.map(function (ev) {
+    const isAllDay = ev.isAllDayEvent();
+    const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+    const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+    return '  ● ' + formatSummaryRange_(isAllDay, start, end, tz) + ' | "' + (ev.getTitle() || '').trim() + '"';
+  });
+
+  Logger.log('=== AZUL SINCRONIZADOS (' + synced.length + ') ===\n' + (synced.join('\n') || '  (ninguno)'));
+  Logger.log('=== AZUL IGNORADOS (' + ignored.length + ') ===\n' + (ignored.join('\n') || '  (ninguno)'));
+  Logger.log('=== NARANJA ACTUALES EN LA WEB (' + orangeLines.length + ') ===\n' + (orangeLines.join('\n') || '  (ninguno)'));
+}
+
+/* ========================================================================== *
+ *  LÓGICA DE SINCRONIZACIÓN                                                  *
+ * ========================================================================== */
+
+function runSync_(dryRun) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    Logger.log('Otra ejecución de sincronización ya está en curso. Omitiendo.');
+    return;
+  }
+
+  try {
+    const blueCal = CalendarApp.getDefaultCalendar();
+    const orangeCal = CalendarApp.getCalendarById(CONFIG.ORANGE_CALENDAR_ID);
+
+    if (!orangeCal) {
+      throw new Error(
+        'No se encontró el calendario Naranja (' +
+          CONFIG.ORANGE_CALENDAR_ID +
+          '). Verifica que estés usando la misma cuenta de Google dueña de ese calendario.'
+      );
+    }
+
+    const tz = blueCal.getTimeZone() || 'America/Caracas';
+    const now = new Date();
+    const windowStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - CONFIG.DAYS_PAST,
+      0,
+      0,
+      0
+    );
+    const windowEnd = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + CONFIG.DAYS_FUTURE,
+      23,
+      59,
+      59
+    );
+
+    // 1. Leer eventos del calendario Azul y construir la lista deseada (títulos limpios)
+    const blueEvents = blueCal.getEvents(windowStart, windowEnd);
+    const desiredByKey = {}; // key -> array de objetos { title, isAllDay, start, end }
+
+    blueEvents.forEach(function (ev) {
+      const cleanTitle = buildCleanTitle_(ev.getTitle(), ev.getDescription());
+      if (!cleanTitle) return;
+
+      const isAllDay = ev.isAllDayEvent();
+      const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+      const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+      const key = eventKey_(cleanTitle, isAllDay, start, end, tz);
+
+      if (!desiredByKey[key]) desiredByKey[key] = [];
+      desiredByKey[key].push({
+        title: cleanTitle,
+        isAllDay: isAllDay,
+        start: start,
+        end: end,
+      });
+    });
+
+    // 2. Leer eventos actuales del calendario Naranja en la misma ventana
+    const orangeEvents = orangeCal.getEvents(windowStart, windowEnd);
+    const existingByKey = {}; // key -> array de CalendarEvent limpios
+    const toDelete = [];
+
+    orangeEvents.forEach(function (ev) {
+      const title = (ev.getTitle() || '').trim();
+      const isAllDay = ev.isAllDayEvent();
+      const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+      const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+      const isClean =
+        (ev.getDescription() || '').trim() === '' &&
+        (ev.getLocation() || '').trim() === '';
+
+      const key = eventKey_(title, isAllDay, start, end, tz);
+
+      // Si tiene notas/ubicación o no existe en los deseados, se marcará para borrar/reemplazar
+      if (isClean && desiredByKey[key]) {
+        if (!existingByKey[key]) existingByKey[key] = [];
+        existingByKey[key].push(ev);
+      } else {
+        toDelete.push(ev);
+      }
+    });
+
+    // 3. Reconciliar 1-a-1 por clave: crear faltantes y borrar sobrantes
+    let created = 0;
+    let deleted = 0;
+    let kept = 0;
+
+    Object.keys(desiredByKey).forEach(function (key) {
+      const wantedList = desiredByKey[key];
+      const existingList = existingByKey[key] || [];
+      const commonCount = Math.min(wantedList.length, existingList.length);
+      kept += commonCount;
+
+      // Si sobran duplicados en Naranja, borrarlos
+      for (let i = commonCount; i < existingList.length; i++) {
+        toDelete.push(existingList[i]);
+      }
+
+      // Si faltan en Naranja, crearlos
+      for (let i = commonCount; i < wantedList.length; i++) {
+        const item = wantedList[i];
+        if (dryRun) {
+          Logger.log(
+            '[VISTA PREVIA · CREAR] ' +
+              item.title +
+              ' | ' +
+              formatSummaryRange_(item.isAllDay, item.start, item.end, tz)
+          );
+        } else {
+          createOrangeEvent_(orangeCal, item);
+        }
+        created++;
+      }
+    });
+
+    // Borrar eventos en Naranja que ya no están en Azul (o cambiaron de fecha/título)
+    toDelete.forEach(function (ev) {
+      const isAllDay = ev.isAllDayEvent();
+      const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+      const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+      if (dryRun) {
+        Logger.log(
+          '[VISTA PREVIA · BORRAR] ' +
+            ev.getTitle() +
+            ' | ' +
+            formatSummaryRange_(isAllDay, start, end, tz)
+        );
+      } else {
+        ev.deleteEvent();
+      }
+      deleted++;
+    });
+
+    Logger.log(
+      (dryRun ? '[VISTA PREVIA] ' : '[SYNC OK] ') +
+        'Sin cambios: ' +
+        kept +
+        ' | Creados: ' +
+        created +
+        ' | Borrados: ' +
+        deleted
+    );
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ========================================================================== *
+ *  UTILIDADES                                                                *
+ * ========================================================================== */
+
+/**
+ * Determina si un evento del calendario Azul corresponde a El Poblado 5H
+ * y devuelve el título limpio para el calendario público Naranja (o null si se ignora).
+ * También detecta si la salida incluye Starlink (en el título o en la descripción de una lancha).
+ */
+function buildCleanTitle_(rawTitle, rawDesc) {
+  const t = (rawTitle || '').trim();
+  if (!t) return null;
+  if (CONFIG.EXCLUDE_REGEX.test(t)) return null;
+
+  const d = (rawDesc || '').trim();
+  const parts = [];
+  if (/apto\s*5h|apartamento\s*(el\s*poblado\s*)?5h|poblado\s*5h|\breserva\s+5h\b/i.test(t)) {
+    parts.push('Reserva apto 5H');
+  }
+  let hasBoat = false;
+  if (/kichi/i.test(t)) {
+    parts.push('Salida Kichi');
+    hasBoat = true;
+  }
+  if (/yamaha|sx\s*230/i.test(t)) {
+    parts.push('Salida Yamaha');
+    hasBoat = true;
+  }
+  if (/luki\s*sea/i.test(t)) {
+    parts.push('Salida Luki Sea');
+    hasBoat = true;
+  }
+
+  const negWifiTitle = /sin\s+(starlink|wi[\s-]?fi)|no\s+starlink/i.test(t);
+  const negWifiDesc = /sin\s+(starlink|wi[\s-]?fi)|no\s+starlink/i.test(d);
+  const hasStarlinkTitle = !negWifiTitle && (/starlink/i.test(t) || (hasBoat && /wi[\s-]?fi/i.test(t)));
+  const hasStarlinkDesc = hasBoat && !negWifiTitle && !negWifiDesc && /starlink|wi[\s-]?fi/i.test(d);
+  if (hasStarlinkTitle || hasStarlinkDesc) {
+    parts.push('Starlink');
+  }
+
+  return parts.length > 0 ? parts.join(' + ') : null;
+}
+
+function createOrangeEvent_(orangeCal, item) {
+  if (item.isAllDay) {
+    const diffDays = Math.round(
+      (item.end.getTime() - item.start.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    if (diffDays <= 1) {
+      orangeCal.createAllDayEvent(item.title, item.start);
+    } else {
+      orangeCal.createAllDayEvent(item.title, item.start, item.end);
+    }
+  } else {
+    orangeCal.createEvent(item.title, item.start, item.end);
+  }
+}
+
+function formatDateYmd_(date, tz) {
+  return Utilities.formatDate(date, tz, 'yyyy-MM-dd');
+}
+
+function eventKey_(title, isAllDay, start, end, tz) {
+  if (isAllDay) {
+    return [title, 'A', formatDateYmd_(start, tz), formatDateYmd_(end, tz)].join('|');
+  }
+  return [title, 'T', start.getTime(), end.getTime()].join('|');
+}
+
+function formatSummaryRange_(isAllDay, start, end, tz) {
+  if (isAllDay) {
+    return formatDateYmd_(start, tz) + ' → ' + formatDateYmd_(end, tz) + ' (todo el día)';
+  }
+  return (
+    Utilities.formatDate(start, tz, 'yyyy-MM-dd HH:mm') +
+    ' → ' +
+    Utilities.formatDate(end, tz, 'yyyy-MM-dd HH:mm')
+  );
+}
