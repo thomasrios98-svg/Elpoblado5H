@@ -38,8 +38,18 @@ function Move({ acc, amount, why, loan }) {
   );
 }
 
+const COIN_LABELS = { sol: 'SOL', eth: 'ETH', btc: 'BTC' };
+
+function formatCoinsMap(map) {
+  if (!map) return '';
+  return Object.entries(map)
+    .filter(([, v]) => v > 0)
+    .map(([k, v]) => `${COIN_LABELS[k] || k.toUpperCase()} ${formatMoney(v)}`)
+    .join(' · ');
+}
+
 /** Pasos a seguir para repartir un ingreso (asign = cuenta → monto). */
-function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thirdParty }) {
+function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thirdParty, binanceDeferred, binanceReleased }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
   if (thirdParty) {
@@ -119,7 +129,8 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
       </ol>
     );
   }
-  const hasBinanceMoves = (asign.usdt || 0) + (asign.sol || 0) + (asign.eth || 0) + (asign.btc || 0) > 0;
+  const hasBinanceMoves =
+    (asign.usdt || 0) > 0 || (asign.sol || 0) > 0 || (asign.eth || 0) > 0 || (asign.btc || 0) > 0;
   return (
     <ol className="rep-steps">
       {compTotal > 0 && (
@@ -133,20 +144,39 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
           {repayItems.map((r) => `${SEC_LABEL[r.debtor]} → ${SEC_LABEL[r.creditor]} ${formatMoney(r.amount)}`).join(' · ')}.
         </li>
       )}
+      {binanceReleased && (
+        <li>
+          Se suman montos que esperaban en USDT para pasar el mínimo de $5 en Binance ({formatCoinsMap(binanceReleased)}).
+        </li>
+      )}
+      {binanceDeferred && (
+        <li>
+          Mínimo de $5 en Binance: queda temporalmente en USDT ({formatCoinsMap(binanceDeferred)}) hasta el próximo cobro en
+          Binance/Bs.
+        </li>
+      )}
       {bs && bs.keepBs > 0 && <li>Quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs en cuenta para gastos en Bs.</li>}
       {bs && bs.convBs > 0 && (
         <li>
           Cambia {bs.convBs.toLocaleString('es-VE')} Bs a USDT en Binance (te llegan unos {formatMoney(bs.usdtNet)}).
         </li>
       )}
+      {(asign.usdt || 0) < 0 && (
+        <li>
+          Toma <strong>{formatMoney(Math.abs(asign.usdt))}</strong> de lo que estaba reservado en Binance USDT para completar las
+          conversiones.
+        </li>
+      )}
       {hasBinanceMoves && (
         <li>
           {method === 'pago_movil' ? 'En Binance, repártelo así:' : 'Desde donde te llegó en Binance, repártelo así:'}
           <div className="rep-moves">
-            <Move acc="usdt" amount={asign.usdt || 0} why="Préstamo" loan />
-            <Move acc="sol" amount={asign.sol || 0} why="Mantenimiento" />
-            <Move acc="eth" amount={asign.eth || 0} why={salWhy} />
-            {asign.btc > 0 && <Move acc="btc" amount={asign.btc} why="Operación" />}
+            {(asign.usdt || 0) > 0 && (
+              <Move acc="usdt" amount={asign.usdt} why={binanceDeferred ? 'Préstamo + reservas < $5' : 'Préstamo'} loan />
+            )}
+            {(asign.sol || 0) > 0 && <Move acc="sol" amount={asign.sol} why="Mantenimiento" />}
+            {(asign.eth || 0) > 0 && <Move acc="eth" amount={asign.eth} why={salWhy} />}
+            {(asign.btc || 0) > 0 && <Move acc="btc" amount={asign.btc} why="Operación" />}
           </div>
         </li>
       )}
@@ -186,6 +216,7 @@ function PendingItem({ item, rates, onDone }) {
           pendingLoans: item.loansAntes,
           unit: mv.unit,
           pendingThirdPartyAdv: item.thirdPartyAdvAntes,
+          pendingBinance: item.binanceAntes,
         })
       : null
     : item;
@@ -254,6 +285,8 @@ function PendingItem({ item, rates, onDone }) {
           compTotal={shown.compTotal}
           loanRepays={shown.loanRepays}
           thirdParty={shown.thirdParty}
+          binanceDeferred={shown.binanceDeferred}
+          binanceReleased={shown.binanceReleased}
         />
       )}
     </div>
@@ -269,7 +302,19 @@ export default function Reparto() {
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
 
-  const { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal, thirdPartyDue } = useMemo(
+  const {
+    balances,
+    incomes,
+    expenses,
+    salByMonth,
+    pendingComp,
+    pendingCompTotal,
+    pendingLoans,
+    pendingLoansTotal,
+    thirdPartyDue,
+    pendingBinance,
+    pendingBinanceTotal,
+  } = useMemo(
     () => computeReparto(movements, repartoMovs),
     [movements, repartoMovs]
   );
@@ -446,6 +491,12 @@ export default function Reparto() {
             <div className="rep-note ok">
               <strong>Diego (La Bebada)</strong> te debe <strong>{formatMoney(Math.abs(thirdPartyDue))}</strong> por gastos
               adelantados. Se te devuelve solo en el próximo cobro de La Bebada. <Link to="/bebada">Ver detalle →</Link>
+            </div>
+          )}
+          {pendingBinanceTotal > 0 && (
+            <div className="rep-note ok">
+              En Binance USDT hay <strong>{formatMoney(pendingBinanceTotal)}</strong> esperando llegar a $5.00 por moneda para
+              convertir ({formatCoinsMap(pendingBinance)}). Se suma solo en tu próximo cobro en Binance/Bs.
             </div>
           )}
           {pendingCompTotal > 0 && (

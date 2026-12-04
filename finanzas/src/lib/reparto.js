@@ -171,6 +171,53 @@ function takeThirdPartyReimbursements(pendingAdv, ownerShare, world) {
   return { reimb, total };
 }
 
+export const BINANCE_MIN_CONVERT = 5;
+const BINANCE_CONVERT_COINS = ['sol', 'eth', 'btc'];
+
+/**
+ * En Binance no se puede convertir menos de $5 USD por moneda (SOL, ETH, BTC).
+ * Si una moneda queda < $5 (sumando lo que ya estaba esperando en USDT), se guarda
+ * temporalmente en USDT y se convierte junta en el próximo cobro en Binance/Bs.
+ */
+function applyBinanceMinConvert(asign, pendingBinance) {
+  const deferred = {};
+  const released = {};
+  let deferredTotal = 0;
+  let releasedTotal = 0;
+
+  for (const coin of BINANCE_CONVERT_COINS) {
+    const newAmt = r2(asign[coin] || 0);
+    const parked = r2(pendingBinance?.[coin] || 0);
+    const combined = r2(newAmt + parked);
+    if (!(combined > 0)) continue;
+
+    if (combined < BINANCE_MIN_CONVERT) {
+      if (newAmt > 0) {
+        asign.usdt = r2((asign.usdt || 0) + newAmt);
+        delete asign[coin];
+        deferred[coin] = newAmt;
+        deferredTotal = r2(deferredTotal + newAmt);
+      }
+    } else if (parked > 0) {
+      asign[coin] = combined;
+      asign.usdt = r2((asign.usdt || 0) - parked);
+      released[coin] = parked;
+      releasedTotal = r2(releasedTotal + parked);
+    }
+  }
+
+  for (const k of Object.keys(asign)) {
+    asign[k] = r2(asign[k]);
+    if (!asign[k]) delete asign[k];
+  }
+  return {
+    binanceDeferred: deferredTotal > 0 ? deferred : null,
+    binanceDeferredTotal: deferredTotal,
+    binanceReleased: releasedTotal > 0 ? released : null,
+    binanceReleasedTotal: releasedTotal,
+  };
+}
+
 /** Reparto de un ingreso. `salarioMes`: salario ya asignado ese mes. `pendingComp`: deuda de efectivo. `pendingLoans`: préstamos entre potes por reponer. */
 export function allocate({
   method,
@@ -181,9 +228,13 @@ export function allocate({
   pendingLoans = null,
   unit = null,
   pendingThirdPartyAdv = null,
+  pendingBinance = null,
 }) {
   const world = worldOf(method);
-  if (!(base > 0)) return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null };
+  const noMin = { binanceDeferred: null, binanceDeferredTotal: 0, binanceReleased: null, binanceReleasedTotal: 0 };
+  if (!(base > 0)) {
+    return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, ...noMin };
+  }
 
   // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo;
   // si adelantaste gastos de la lancha, se te reembolsan primero de la parte de Diego (80%).
@@ -209,6 +260,7 @@ export function allocate({
         compTotal: 0,
         loanRepays: [],
         thirdParty,
+        ...noMin,
       };
     }
     const preAcc = world === 'zelle' ? 'bofa6614' : 'usdt';
@@ -217,6 +269,7 @@ export function allocate({
     for (const r of reimb) {
       asign[r.acc] = r2((asign[r.acc] || 0) + r.amount);
     }
+    const minRes = world === 'binance' || world === 'bs' ? applyBinanceMinConvert(asign, pendingBinance) : noMin;
     return {
       asign,
       extra: 0,
@@ -226,6 +279,7 @@ export function allocate({
       compTotal: 0,
       loanRepays: [],
       thirdParty,
+      ...minRes,
     };
   }
 
@@ -236,7 +290,7 @@ export function allocate({
       mant: r2((base * pct.mant) / 100),
       sal: r2((base * pct.sal) / 100),
     };
-    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [], thirdParty: null };
+    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, ...noMin };
   }
   const keep = world === 'bs' ? Math.min(Math.max(0, keepUsd), base) : 0;
   const opsOfTotal = (base * pct.ops) / 100;
@@ -290,7 +344,18 @@ export function allocate({
     asign[k] = r2(asign[k]);
     if (!asign[k]) delete asign[k];
   }
-  return { asign, extra: r2(extra), world, cashOwed: null, comp: compTotal > 0 ? comp : null, compTotal, loanRepays, thirdParty: null };
+  const minRes = world === 'binance' || world === 'bs' ? applyBinanceMinConvert(asign, pendingBinance) : noMin;
+  return {
+    asign,
+    extra: r2(extra),
+    world,
+    cashOwed: null,
+    comp: compTotal > 0 ? comp : null,
+    compTotal,
+    loanRepays,
+    thirdParty: null,
+    ...minRes,
+  };
 }
 
 /** Sección (pre/mant/sal/ops) a la que corresponde un gasto por su categoría/descripción. */
@@ -318,6 +383,7 @@ export function computeReparto(movements, repartoMovs) {
   const pendingComp = { pre: 0, mant: 0, sal: 0 };
   const pendingLoans = [];
   const pendingThirdPartyAdv = { ops: 0, mant: 0, pre: 0, sal: 0 };
+  const pendingBinance = { sol: 0, eth: 0, btc: 0 };
   let thirdPartyDue = 0;
 
   const events = [
@@ -345,6 +411,9 @@ export function computeReparto(movements, repartoMovs) {
           reduceInternalDebt(pendingLoans, fromSec, toSec, amt);
         }
       }
+      if (t.de === 'usdt' && t.a in pendingBinance && !t.reponer) {
+        pendingBinance[t.a] = r2(Math.max(0, pendingBinance[t.a] - amt));
+      }
       continue;
     }
 
@@ -355,6 +424,7 @@ export function computeReparto(movements, repartoMovs) {
       const compAntes = { ...pendingComp };
       const loansAntes = pendingLoans.map((l) => ({ ...l }));
       const thirdPartyAdvAntes = { ...pendingThirdPartyAdv };
+      const binanceAntes = { ...pendingBinance };
       const res = allocate({
         method: mv.method,
         base: baseOf(mv),
@@ -364,6 +434,7 @@ export function computeReparto(movements, repartoMovs) {
         pendingLoans: loansAntes,
         unit: mv.unit,
         pendingThirdPartyAdv: thirdPartyAdvAntes,
+        pendingBinance: binanceAntes,
       });
 
       if (res.thirdParty) {
@@ -375,6 +446,16 @@ export function computeReparto(movements, repartoMovs) {
       if (pendingBs) {
         balances.banesco += res.thirdParty ? r2(res.thirdParty.commission + res.thirdParty.reimbTotal) : Number(mv.amount || 0);
       } else {
+        if (res.binanceDeferred) {
+          for (const [coin, amt] of Object.entries(res.binanceDeferred)) {
+            pendingBinance[coin] = r2((pendingBinance[coin] || 0) + amt);
+          }
+        }
+        if (res.binanceReleased) {
+          for (const [coin, amt] of Object.entries(res.binanceReleased)) {
+            pendingBinance[coin] = r2(Math.max(0, (pendingBinance[coin] || 0) - amt));
+          }
+        }
         if (res.thirdParty && res.thirdParty.reimb.length > 0) {
           for (const r of res.thirdParty.reimb) {
             pendingThirdPartyAdv[r.sec] = r2(Math.max(0, pendingThirdPartyAdv[r.sec] - r.amount));
@@ -397,7 +478,7 @@ export function computeReparto(movements, repartoMovs) {
         salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
         for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
       }
-      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, thirdPartyAdvAntes, pendingBs });
+      incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, thirdPartyAdvAntes, binanceAntes, pendingBs });
     } else if (mv.type === 'expense') {
       const amt = Number(mv.amount || 0);
       if (isThirdPartyUnit(mv.unit)) {
@@ -445,7 +526,20 @@ export function computeReparto(movements, repartoMovs) {
   for (const k of Object.keys(balances)) balances[k] = r2(balances[k]);
   const pendingCompTotal = r2(pendingComp.pre + pendingComp.mant + pendingComp.sal);
   const pendingLoansTotal = r2(pendingLoans.reduce((s, l) => s + l.amount, 0));
-  return { balances, incomes, expenses, salByMonth, pendingComp, pendingCompTotal, pendingLoans, pendingLoansTotal, thirdPartyDue };
+  const pendingBinanceTotal = r2(pendingBinance.sol + pendingBinance.eth + pendingBinance.btc);
+  return {
+    balances,
+    incomes,
+    expenses,
+    salByMonth,
+    pendingComp,
+    pendingCompTotal,
+    pendingLoans,
+    pendingLoansTotal,
+    thirdPartyDue,
+    pendingBinance,
+    pendingBinanceTotal,
+  };
 }
 
 export function sectionTotal(balances, sec) {
