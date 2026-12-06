@@ -18,6 +18,8 @@ import {
   pingSheetsWebhook,
   pushAllToSheet,
   pushDeleteToSheet,
+  pushPagoDeleteToSheet,
+  pushPagoUpsertToSheet,
   pushRepartoDeleteToSheet,
   pushRepartoUpsertToSheet,
   pushUpsertToSheet,
@@ -245,16 +247,34 @@ export function DataProvider({ children }) {
           pushRepartoDeleteToSheet(id).catch(() => {});
         }
       },
-      addScheduledPayment: (data) =>
-        addDoc(collection(db, 'scheduledPayments'), {
+      addScheduledPayment: async (data) => {
+        const clean = {
           ...data,
           paidAmount: Number(data.paidAmount || 0),
           status: data.status || 'pending',
+        };
+        const ref = await addDoc(collection(db, 'scheduledPayments'), {
+          ...clean,
           createdAt: serverTimestamp(),
-        }),
-      updateScheduledPayment: (id, data) =>
-        updateDoc(doc(db, 'scheduledPayments', id), { ...data, updatedAt: serverTimestamp() }),
-      deleteScheduledPayment: (id) => deleteDoc(doc(db, 'scheduledPayments', id)),
+        });
+        if (getSheetsConfig().configured) {
+          pushPagoUpsertToSheet({ id: ref.id, ...clean }).catch(() => {});
+        }
+        return ref;
+      },
+      updateScheduledPayment: async (id, data) => {
+        await updateDoc(doc(db, 'scheduledPayments', id), { ...data, updatedAt: serverTimestamp() });
+        if (getSheetsConfig().configured) {
+          const prev = scheduledPayments.find((p) => p.id === id) || {};
+          pushPagoUpsertToSheet({ ...prev, ...data, id }).catch(() => {});
+        }
+      },
+      deleteScheduledPayment: async (id) => {
+        await deleteDoc(doc(db, 'scheduledPayments', id));
+        if (getSheetsConfig().configured) {
+          pushPagoDeleteToSheet(id).catch(() => {});
+        }
+      },
     }),
     [
       movements,

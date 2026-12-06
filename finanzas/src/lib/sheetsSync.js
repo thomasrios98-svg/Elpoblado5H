@@ -189,6 +189,37 @@ export function pushRepartoDeleteToSheet(id) {
   );
 }
 
+export function pushPagoUpsertToSheet(pago) {
+  return enqueue(() =>
+    postSheetsWebhook({
+      action: 'upsertPago',
+      pago: {
+        id: String(pago.id || ''),
+        title: String(pago.title || ''),
+        totalAmount: Number(Number(pago.totalAmount || 0).toFixed(2)),
+        paidAmount: Number(Number(pago.paidAmount || 0).toFixed(2)),
+        status: pago.status === 'paid' ? 'paid' : 'pending',
+        priority: pago.priority || 'media',
+        dueDate: pago.dueDate || null,
+        category: pago.category || 'Otros',
+        scope: pago.scope || 'general',
+        unit: pago.unit || null,
+        monthly: Boolean(pago.monthly),
+        note: pago.note ? String(pago.note) : null,
+      },
+    })
+  );
+}
+
+export function pushPagoDeleteToSheet(id) {
+  return enqueue(() =>
+    postSheetsWebhook({
+      action: 'deletePago',
+      id: String(id),
+    })
+  );
+}
+
 export function pingSheetsWebhook(configOverride) {
   return postSheetsWebhook({ action: 'ping' }, configOverride);
 }

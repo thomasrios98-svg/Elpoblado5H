@@ -23,6 +23,9 @@ const CONFIG = {
   REPARTO_COLLECTION: 'repartoMovs',
   REPARTO_SHEET_NAME: 'Reparto',
   REPARTO_STATE_SHEET_NAME: '_SyncStateReparto',
+  PAGOS_COLLECTION: 'scheduledPayments',
+  PAGOS_SHEET_NAME: 'Pagos',
+  PAGOS_STATE_SHEET_NAME: '_SyncStatePagos',
   // Opcional: si escribes una clave aquí (ej. 'mi-clave-secreta-5h'), pon la misma
   // en VITE_SHEETS_WEBHOOK_SECRET (o en el panel de configuración de la web).
   // Déjalo vacío '' si no deseas requerir token en el webhook.
@@ -75,6 +78,44 @@ const FIRESTORE_REPARTO_BASE =
   CONFIG.FIREBASE_PROJECT_ID +
   '/databases/(default)/documents/' +
   CONFIG.REPARTO_COLLECTION;
+
+const PAGOS_HEADERS = [
+  'ID',
+  'Concepto',
+  'Monto total (USD)',
+  'Abonado (USD)',
+  'Estado',
+  'Prioridad',
+  'Fecha límite',
+  'Categoría',
+  'Alcance',
+  'Unidad',
+  'Mensual',
+  'Nota',
+  'Estado sincronización',
+];
+
+const PCOL = {
+  ID: 1,
+  TITLE: 2,
+  TOTAL: 3,
+  PAID: 4,
+  STATUS_PAY: 5,
+  PRIORITY: 6,
+  DUE: 7,
+  CATEGORY: 8,
+  SCOPE: 9,
+  UNIT: 10,
+  MONTHLY: 11,
+  NOTE: 12,
+  SYNC_STATUS: 13,
+};
+
+const FIRESTORE_PAGOS_BASE =
+  'https://firestore.googleapis.com/v1/projects/' +
+  CONFIG.FIREBASE_PROJECT_ID +
+  '/databases/(default)/documents/' +
+  CONFIG.PAGOS_COLLECTION;
 
 const HEADERS = [
   'ID',
@@ -185,12 +226,17 @@ function setupSheet() {
   const rSheet = getOrCreateRepartoSheet_(ss);
   getOrCreateRepartoStateSheet_(ss);
   applyRepartoSheetFormatting_(rSheet);
+  const pSheet = getOrCreatePagosSheet_(ss);
+  getOrCreatePagosStateSheet_(ss);
+  applyPagosSheetFormatting_(pSheet);
   SpreadsheetApp.getUi().alert(
     'Hojas listas',
     'Se configuraron las columnas, formatos y listas desplegables en "' +
       CONFIG.SHEET_NAME +
-      '" y "' +
+      '", "' +
       CONFIG.REPARTO_SHEET_NAME +
+      '" y "' +
+      CONFIG.PAGOS_SHEET_NAME +
       '".',
     SpreadsheetApp.getUi().ButtonSet.OK
   );
@@ -331,6 +377,26 @@ function doPost(e) {
       return jsonResponse_({ ok: true, id: String(body.id), deleted: deleted });
     }
 
+    if (action === 'upsertPago') {
+      if (!body.pago || !body.pago.id) {
+        return jsonResponse_({ ok: false, error: 'Falta pago.id.' });
+      }
+      const pSheet = getOrCreatePagosSheet_(ss);
+      markWebhookWrite_();
+      const result = upsertPagoRow_(ss, pSheet, body.pago, 'Web');
+      return jsonResponse_({ ok: true, id: body.pago.id, result: result });
+    }
+
+    if (action === 'deletePago') {
+      if (!body.id) {
+        return jsonResponse_({ ok: false, error: 'Falta id para eliminar.' });
+      }
+      const pSheet = getOrCreatePagosSheet_(ss);
+      markWebhookWrite_();
+      const deleted = deletePagoRow_(ss, pSheet, String(body.id));
+      return jsonResponse_({ ok: true, id: String(body.id), deleted: deleted });
+    }
+
     return jsonResponse_({ ok: false, error: 'Acción no reconocida: ' + action });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
@@ -351,7 +417,13 @@ function onEditTrigger(e) {
   if (!e || !e.range) return;
   const sheet = e.range.getSheet();
   const sheetName = sheet.getName();
-  if (sheetName !== CONFIG.SHEET_NAME && sheetName !== CONFIG.REPARTO_SHEET_NAME) return;
+  if (
+    sheetName !== CONFIG.SHEET_NAME &&
+    sheetName !== CONFIG.REPARTO_SHEET_NAME &&
+    sheetName !== CONFIG.PAGOS_SHEET_NAME
+  ) {
+    return;
+  }
 
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(15000)) return;
@@ -361,6 +433,11 @@ function onEditTrigger(e) {
     if (sheetName === CONFIG.REPARTO_SHEET_NAME) {
       if (e.range.getColumn() === RCOL.STATUS && e.range.getNumColumns() === 1) return;
       syncPendingRepartoRowsInternal_(ss, sheet);
+      return;
+    }
+    if (sheetName === CONFIG.PAGOS_SHEET_NAME) {
+      if (e.range.getColumn() === PCOL.SYNC_STATUS && e.range.getNumColumns() === 1) return;
+      syncPendingPagosRowsInternal_(ss, sheet);
       return;
     }
 
@@ -401,6 +478,8 @@ function onChangeTrigger(e) {
     if (sheet) syncPendingRowsInternal_(ss, sheet);
     const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
     if (rSheet) syncPendingRepartoRowsInternal_(ss, rSheet);
+    const pSheet = ss.getSheetByName(CONFIG.PAGOS_SHEET_NAME);
+    if (pSheet) syncPendingPagosRowsInternal_(ss, pSheet);
   } finally {
     lock.releaseLock();
   }
@@ -421,6 +500,8 @@ function pollSheetChangesTrigger() {
     if (sheet) syncPendingRowsInternal_(ss, sheet);
     const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
     if (rSheet) syncPendingRepartoRowsInternal_(ss, rSheet);
+    const pSheet = ss.getSheetByName(CONFIG.PAGOS_SHEET_NAME);
+    if (pSheet) syncPendingPagosRowsInternal_(ss, pSheet);
   } finally {
     lock.releaseLock();
   }
@@ -521,7 +602,9 @@ function syncPendingNow() {
     const synced = syncPendingRowsInternal_(ss, sheet);
     const rSheet = ss.getSheetByName(CONFIG.REPARTO_SHEET_NAME);
     const syncedReparto = rSheet ? syncPendingRepartoRowsInternal_(ss, rSheet) : 0;
-    const total = synced + syncedReparto;
+    const pSheet = ss.getSheetByName(CONFIG.PAGOS_SHEET_NAME);
+    const syncedPagos = pSheet ? syncPendingPagosRowsInternal_(ss, pSheet) : 0;
+    const total = synced + syncedReparto + syncedPagos;
     try {
       SpreadsheetApp.getUi().alert(
         'Sincronización lista',
@@ -551,16 +634,19 @@ function syncFromFirestore() {
     const rSheet = getOrCreateRepartoSheet_(ss);
     const repartoMovs = firestoreListAllReparto_();
     const rCount = replaceAllRepartoRows_(ss, rSheet, repartoMovs, 'Firestore');
+    const pSheet = getOrCreatePagosSheet_(ss);
+    const pagos = firestoreListAllPagos_();
+    const pCount = replaceAllPagosRows_(ss, pSheet, pagos, 'Firestore');
     try {
       SpreadsheetApp.getUi().alert(
         'Importación completa',
-        'Se importaron ' + count + ' movimiento(s) y ' + rCount + ' movimiento(s) de Reparto desde Firestore.',
+        'Se importaron ' + count + ' movimiento(s), ' + rCount + ' de Reparto y ' + pCount + ' de Pagos desde Firestore.',
         SpreadsheetApp.getUi().ButtonSet.OK
       );
     } catch (_e) {
       // ignore
     }
-    return count + rCount;
+    return count + rCount + pCount;
   } finally {
     lock.releaseLock();
   }
@@ -1751,5 +1837,474 @@ function replaceAllRepartoRows_(ss, sheet, repartoMovs, source) {
     sheet.getRange(2, 1, rows.length, REPARTO_HEADERS.length).setValues(rows);
   }
   applyRepartoSheetFormatting_(sheet);
+  return rows.length;
+}
+
+/* ========================================================================== *
+ *  SINCRONIZACIÓN DE HOJA "Pagos" (Pagos programados / cuentas por pagar)    *
+ * ========================================================================== */
+
+function getOrCreatePagosSheet_(ss) {
+  let sheet = ss.getSheetByName(CONFIG.PAGOS_SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(CONFIG.PAGOS_SHEET_NAME);
+  const firstCell = String(sheet.getRange(1, 1).getValue() || '').trim();
+  if (firstCell !== PAGOS_HEADERS[0]) {
+    sheet.getRange(1, 1, 1, PAGOS_HEADERS.length).setValues([PAGOS_HEADERS]);
+    applyPagosSheetFormatting_(sheet);
+  }
+  return sheet;
+}
+
+function applyPagosSheetFormatting_(sheet) {
+  sheet.getRange(1, 1, 1, PAGOS_HEADERS.length).setValues([PAGOS_HEADERS]);
+  sheet
+    .getRange(1, 1, 1, PAGOS_HEADERS.length)
+    .setFontWeight('bold')
+    .setBackground('#1e3a5f')
+    .setFontColor('#ffffff')
+    .setVerticalAlignment('middle');
+  sheet.setFrozenRows(1);
+
+  const widths = [170, 260, 120, 110, 95, 85, 105, 165, 95, 110, 80, 260, 210];
+  widths.forEach(function (w, idx) {
+    sheet.setColumnWidth(idx + 1, w);
+  });
+
+  const dataRowCount = Math.max(1, sheet.getMaxRows() - 1);
+  applyPagosDataFormatting_(sheet, 2, dataRowCount);
+}
+
+function applyPagosDataFormatting_(sheet, startRow, numRows) {
+  sheet.getRange(startRow, 1, numRows, PAGOS_HEADERS.length).setBackground(null).setFontWeight('normal').setFontColor('#1b2436');
+  sheet.getRange(startRow, PCOL.ID, numRows, 1).setFontColor('#6b7688').setNumberFormat('@');
+  sheet.getRange(startRow, PCOL.TOTAL, numRows, 1).setNumberFormat('#,##0.00');
+  sheet.getRange(startRow, PCOL.PAID, numRows, 1).setNumberFormat('#,##0.00');
+  sheet.getRange(startRow, PCOL.DUE, numRows, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(startRow, PCOL.SYNC_STATUS, numRows, 1).setFontColor('#6b7688');
+
+  const dvStatus = SpreadsheetApp.newDataValidation().requireValueInList(['Pendiente', 'Pagado'], true).setAllowInvalid(true).build();
+  const dvPriority = SpreadsheetApp.newDataValidation().requireValueInList(['Alta', 'Media', 'Baja'], true).setAllowInvalid(true).build();
+  const dvCat = SpreadsheetApp.newDataValidation().requireValueInList(EXPENSE_CATEGORIES, true).setAllowInvalid(true).build();
+  const dvScope = SpreadsheetApp.newDataValidation().requireValueInList(['Individual', 'General'], true).setAllowInvalid(true).build();
+  const dvUnit = SpreadsheetApp.newDataValidation()
+    .requireValueInList(
+      UNITS.map(function (u) {
+        return u.label;
+      }),
+      true
+    )
+    .setAllowInvalid(true)
+    .build();
+  const dvMonthly = SpreadsheetApp.newDataValidation().requireValueInList(['Sí', 'No'], true).setAllowInvalid(true).build();
+
+  sheet.getRange(startRow, PCOL.STATUS_PAY, numRows, 1).setDataValidation(dvStatus);
+  sheet.getRange(startRow, PCOL.PRIORITY, numRows, 1).setDataValidation(dvPriority);
+  sheet.getRange(startRow, PCOL.CATEGORY, numRows, 1).setDataValidation(dvCat);
+  sheet.getRange(startRow, PCOL.SCOPE, numRows, 1).setDataValidation(dvScope);
+  sheet.getRange(startRow, PCOL.UNIT, numRows, 1).setDataValidation(dvUnit);
+  sheet.getRange(startRow, PCOL.MONTHLY, numRows, 1).setDataValidation(dvMonthly);
+}
+
+function pagosRowHasAnyData_(row) {
+  for (let c = PCOL.TITLE - 1; c <= PCOL.NOTE - 1; c++) {
+    const v = row[c];
+    if (v !== null && v !== undefined && String(v).trim() !== '') return true;
+  }
+  return false;
+}
+
+function parsePriority_(val) {
+  const n = norm_(val);
+  if (n === 'alta' || n === 'high') return 'alta';
+  if (n === 'baja' || n === 'low') return 'baja';
+  return 'media';
+}
+
+function parsePagoStatus_(val, paidAmount, totalAmount) {
+  const n = norm_(val);
+  if (n === 'pagado' || n === 'paid' || n === 'listo' || n === 'completado') return 'paid';
+  if (totalAmount > 0 && paidAmount >= totalAmount - 0.005) return 'paid';
+  return 'pending';
+}
+
+function parsePagoRow_(row, tz) {
+  const missing = [];
+  const title = String(row[PCOL.TITLE - 1] || '').trim();
+  if (!title) missing.push('Concepto');
+
+  const totalAmount = parseAmount_(row[PCOL.TOTAL - 1]);
+  if (!(totalAmount > 0)) missing.push('Monto total > 0');
+
+  let paidAmount = parseAmount_(row[PCOL.PAID - 1]);
+  if (paidAmount < 0) paidAmount = 0;
+
+  const status = parsePagoStatus_(row[PCOL.STATUS_PAY - 1], paidAmount, totalAmount);
+  if (status === 'paid' && paidAmount < totalAmount) paidAmount = totalAmount;
+
+  const priority = parsePriority_(row[PCOL.PRIORITY - 1]);
+  const dueDate = parseDateValue_(row[PCOL.DUE - 1], tz) || null;
+  const category = parseCategory_(row[PCOL.CATEGORY - 1]) || 'Otros';
+  let unit = parseUnit_(row[PCOL.UNIT - 1]) || null;
+  let scope = parseScope_(row[PCOL.SCOPE - 1]);
+  if (!scope) scope = unit ? 'individual' : 'general';
+  if (scope === 'general') unit = null;
+  const monthly = parseBoolean_(row[PCOL.MONTHLY - 1]);
+  const noteRaw = String(row[PCOL.NOTE - 1] || '').trim();
+  const note = noteRaw || null;
+
+  if (missing.length > 0) return { error: '⏳ Faltan datos: ' + missing.join(', ') };
+  return {
+    pago: {
+      title: title,
+      totalAmount: totalAmount,
+      paidAmount: paidAmount,
+      status: status,
+      priority: priority,
+      dueDate: dueDate,
+      category: category,
+      scope: scope,
+      unit: unit,
+      monthly: monthly,
+      note: note,
+    },
+  };
+}
+
+function pagoFingerprint_(p) {
+  return [
+    String(p.title || '').trim(),
+    Number(Number(p.totalAmount || 0).toFixed(2)).toFixed(2),
+    Number(Number(p.paidAmount || 0).toFixed(2)).toFixed(2),
+    p.status === 'paid' ? 'paid' : 'pending',
+    String(p.priority || 'media'),
+    String(p.dueDate || ''),
+    String(p.category || 'Otros'),
+    String(p.scope || 'general'),
+    String(p.unit || ''),
+    p.monthly ? '1' : '0',
+    String(p.note || '').trim(),
+  ].join('|');
+}
+
+function pagoToRow_(p, source, tz) {
+  const prioLabel = p.priority === 'alta' ? 'Alta' : p.priority === 'baja' ? 'Baja' : 'Media';
+  return [
+    String(p.id || ''),
+    String(p.title || ''),
+    Number(p.totalAmount || 0),
+    Number(p.paidAmount || 0),
+    p.status === 'paid' ? 'Pagado' : 'Pendiente',
+    prioLabel,
+    String(p.dueDate || ''),
+    p.category || 'Otros',
+    p.scope === 'individual' ? 'Individual' : 'General',
+    p.unit ? UNIT_LABEL_BY_ID[p.unit] || p.unit : '',
+    p.monthly ? 'Sí' : 'No',
+    p.note || '',
+    statusStamp_(source, tz),
+  ];
+}
+
+function getOrCreatePagosStateSheet_(ss) {
+  let state = ss.getSheetByName(CONFIG.PAGOS_STATE_SHEET_NAME);
+  if (!state) {
+    state = ss.insertSheet(CONFIG.PAGOS_STATE_SHEET_NAME);
+    state.getRange(1, 1, 1, 2).setValues([['synced_id', 'fingerprint']]);
+    state.hideSheet();
+  }
+  return state;
+}
+
+function readPagosStateMap_(ss) {
+  const state = getOrCreatePagosStateSheet_(ss);
+  const lastRow = state.getLastRow();
+  const map = {};
+  if (lastRow < 2) return map;
+  const vals = state.getRange(2, 1, lastRow - 1, 2).getValues();
+  for (let i = 0; i < vals.length; i++) {
+    const id = String(vals[i][0] || '').trim();
+    if (id) map[id] = String(vals[i][1] || '');
+  }
+  return map;
+}
+
+function savePagosStateRows_(ss, rows) {
+  const state = getOrCreatePagosStateSheet_(ss);
+  const unique = [];
+  const seen = {};
+  for (let i = 0; i < rows.length; i++) {
+    const id = String(rows[i][0] || '').trim();
+    if (id && !seen[id]) {
+      seen[id] = true;
+      unique.push([id, String(rows[i][1] || '')]);
+    }
+  }
+  const lastRow = state.getLastRow();
+  if (lastRow > 1) state.getRange(2, 1, lastRow - 1, 2).clearContent();
+  if (unique.length > 0) {
+    const needed = unique.length + 1;
+    if (needed > state.getMaxRows()) state.insertRowsAfter(state.getMaxRows(), needed - state.getMaxRows());
+    state.getRange(2, 1, unique.length, 2).setValues(unique);
+  }
+}
+
+function savePagosStateMap_(ss, map) {
+  savePagosStateRows_(
+    ss,
+    Object.keys(map).map(function (id) {
+      return [id, String(map[id] || '')];
+    })
+  );
+}
+
+function firestoreListAllPagos_() {
+  const all = [];
+  let pageToken = '';
+  do {
+    let url = FIRESTORE_PAGOS_BASE + '?pageSize=300';
+    if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
+    const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+    const code = res.getResponseCode();
+    if (code < 200 || code >= 300) throw new Error('Firestore GET scheduledPayments falló (' + code + ')');
+    const data = JSON.parse(res.getContentText() || '{}');
+    const docs = data.documents || [];
+    for (let i = 0; i < docs.length; i++) {
+      const f = docs[i].fields || {};
+      all.push({
+        id: (docs[i].name || '').split('/').pop(),
+        title: decodeValue_(f.title) || '',
+        totalAmount: Number(decodeValue_(f.totalAmount) || 0),
+        paidAmount: Number(decodeValue_(f.paidAmount) || 0),
+        status: decodeValue_(f.status) || 'pending',
+        priority: decodeValue_(f.priority) || 'media',
+        dueDate: decodeValue_(f.dueDate),
+        category: decodeValue_(f.category) || 'Otros',
+        scope: decodeValue_(f.scope) || 'general',
+        unit: decodeValue_(f.unit),
+        monthly: Boolean(decodeValue_(f.monthly)),
+        note: decodeValue_(f.note),
+      });
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+  return all;
+}
+
+function firestorePatchPago_(docId, p, isNew) {
+  const nowIso = new Date().toISOString();
+  const fields = {
+    title: { stringValue: p.title },
+    totalAmount: { doubleValue: Number(p.totalAmount) },
+    paidAmount: { doubleValue: Number(p.paidAmount || 0) },
+    status: { stringValue: p.status === 'paid' ? 'paid' : 'pending' },
+    priority: { stringValue: p.priority || 'media' },
+    dueDate: p.dueDate ? { stringValue: p.dueDate } : { nullValue: null },
+    category: { stringValue: p.category || 'Otros' },
+    scope: { stringValue: p.scope || 'general' },
+    unit: p.unit ? { stringValue: p.unit } : { nullValue: null },
+    monthly: { booleanValue: Boolean(p.monthly) },
+    note: p.note ? { stringValue: p.note } : { nullValue: null },
+    updatedAt: { timestampValue: nowIso },
+  };
+  const maskPaths = [
+    'title',
+    'totalAmount',
+    'paidAmount',
+    'status',
+    'priority',
+    'dueDate',
+    'category',
+    'scope',
+    'unit',
+    'monthly',
+    'note',
+    'updatedAt',
+  ];
+  if (isNew) {
+    fields.createdAt = { timestampValue: nowIso };
+    maskPaths.push('createdAt');
+  }
+  const query = maskPaths
+    .map(function (k) {
+      return 'updateMask.fieldPaths=' + encodeURIComponent(k);
+    })
+    .join('&');
+  const url = FIRESTORE_PAGOS_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const res = UrlFetchApp.fetch(url, {
+    method: 'patch',
+    contentType: 'application/json',
+    payload: JSON.stringify({ fields: fields }),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code >= 200 && code < 300) return { ok: true };
+  return { ok: false, error: 'HTTP ' + code + ' ' + res.getContentText().slice(0, 140) };
+}
+
+function firestoreDeletePago_(docId) {
+  const url = FIRESTORE_PAGOS_BASE + '/' + encodeURIComponent(docId);
+  const res = UrlFetchApp.fetch(url, { method: 'delete', muteHttpExceptions: true });
+  const code = res.getResponseCode();
+  return (code >= 200 && code < 300) || code === 404;
+}
+
+function syncPendingPagosRowsInternal_(ss, sheet) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const stateMap = readPagosStateMap_(ss);
+  const lastRow = sheet.getLastRow();
+  let syncedCount = 0;
+  let stateChanged = false;
+  const currentIds = {};
+  const nextStateRows = [];
+
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, PAGOS_HEADERS.length).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = i + 2;
+      const row = rows[i];
+      const id = String(row[PCOL.ID - 1] || '').trim();
+      const hasData = pagosRowHasAnyData_(row);
+      const status = String(row[PCOL.SYNC_STATUS - 1] || '').trim();
+
+      if (!hasData) {
+        if (id) {
+          firestoreDeletePago_(id);
+          sheet.getRange(rowNum, PCOL.ID).clearContent();
+          sheet.getRange(rowNum, PCOL.SYNC_STATUS).clearContent();
+          stateChanged = true;
+        }
+        continue;
+      }
+
+      const parsed = parsePagoRow_(row, tz);
+      if (parsed.error) {
+        sheet.getRange(rowNum, PCOL.SYNC_STATUS).setValue(parsed.error);
+        if (id) {
+          currentIds[id] = true;
+          nextStateRows.push([id, stateMap[id] || '']);
+        }
+        continue;
+      }
+
+      const p = parsed.pago;
+      const fp = pagoFingerprint_(p);
+      const isAlreadySynced = Boolean(id && id in stateMap && stateMap[id] === fp && status.indexOf('✓ Sync') === 0);
+      if (isAlreadySynced) {
+        currentIds[id] = true;
+        nextStateRows.push([id, fp]);
+        continue;
+      }
+
+      const isNew = !id || !(id in stateMap);
+      const docId = id || generateId_();
+      const res = firestorePatchPago_(docId, p, isNew);
+      if (!res.ok) {
+        sheet.getRange(rowNum, PCOL.SYNC_STATUS).setValue('⚠ Error Firestore: ' + res.error);
+        if (id) {
+          currentIds[id] = true;
+          nextStateRows.push([id, stateMap[id] || '']);
+        }
+        continue;
+      }
+
+      if (!id) sheet.getRange(rowNum, PCOL.ID).setValue(docId);
+      sheet.getRange(rowNum, PCOL.STATUS_PAY).setValue(p.status === 'paid' ? 'Pagado' : 'Pendiente');
+      sheet.getRange(rowNum, PCOL.PRIORITY).setValue(p.priority === 'alta' ? 'Alta' : p.priority === 'baja' ? 'Baja' : 'Media');
+      sheet.getRange(rowNum, PCOL.SCOPE).setValue(p.scope === 'individual' ? 'Individual' : 'General');
+      sheet.getRange(rowNum, PCOL.MONTHLY).setValue(p.monthly ? 'Sí' : 'No');
+      sheet.getRange(rowNum, PCOL.SYNC_STATUS).setValue(statusStamp_('Sheet', tz));
+
+      syncedCount++;
+      stateChanged = true;
+      currentIds[docId] = true;
+      nextStateRows.push([docId, fp]);
+    }
+  }
+
+  const knownIds = Object.keys(stateMap);
+  for (let k = 0; k < knownIds.length; k++) {
+    const oldId = knownIds[k];
+    if (oldId && !currentIds[oldId]) {
+      firestoreDeletePago_(oldId);
+      stateChanged = true;
+    }
+  }
+
+  if (stateChanged || nextStateRows.length !== knownIds.length) {
+    savePagosStateRows_(ss, nextStateRows);
+  }
+  return syncedCount;
+}
+
+function upsertPagoRow_(ss, sheet, p, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const rowValues = pagoToRow_(p, source, tz);
+  const existingRow = findRowById_(sheet, String(p.id));
+
+  if (existingRow > 1) {
+    sheet.getRange(existingRow, 1, 1, PAGOS_HEADERS.length).setValues([rowValues]);
+    applyPagosDataFormatting_(sheet, existingRow, 1);
+    const stateMap = readPagosStateMap_(ss);
+    stateMap[String(p.id)] = pagoFingerprint_(p);
+    savePagosStateMap_(ss, stateMap);
+    return 'updated';
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    sheet.getRange(2, 1, 1, PAGOS_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.insertRowBefore(2);
+    sheet.getRange(2, 1, 1, PAGOS_HEADERS.length).setValues([rowValues]);
+  }
+  applyPagosDataFormatting_(sheet, 2, 1);
+  const stateMap = readPagosStateMap_(ss);
+  stateMap[String(p.id)] = pagoFingerprint_(p);
+  savePagosStateMap_(ss, stateMap);
+  return 'inserted';
+}
+
+function deletePagoRow_(ss, sheet, id) {
+  const existingRow = findRowById_(sheet, id);
+  const stateMap = readPagosStateMap_(ss);
+  delete stateMap[id];
+  savePagosStateMap_(ss, stateMap);
+  if (existingRow > 1) {
+    sheet.deleteRow(existingRow);
+    return true;
+  }
+  return false;
+}
+
+function replaceAllPagosRows_(ss, sheet, pagos, source) {
+  const tz = ss.getSpreadsheetTimeZone();
+  const prioOrder = { alta: 0, media: 1, baja: 2 };
+  const sorted = pagos.slice().sort(function (a, b) {
+    if ((a.status === 'paid') !== (b.status === 'paid')) return a.status === 'paid' ? 1 : -1;
+    const pa = prioOrder[a.priority] !== undefined ? prioOrder[a.priority] : 1;
+    const pb = prioOrder[b.priority] !== undefined ? prioOrder[b.priority] : 1;
+    if (pa !== pb) return pa - pb;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
+  const rows = sorted.map(function (p) {
+    return pagoToRow_(p, source, tz);
+  });
+  const stateRows = sorted
+    .filter(function (p) {
+      return Boolean(p && p.id);
+    })
+    .map(function (p) {
+      return [String(p.id), pagoFingerprint_(p)];
+    });
+  savePagosStateRows_(ss, stateRows);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) sheet.getRange(2, 1, lastRow - 1, PAGOS_HEADERS.length).clearContent();
+  if (rows.length > 0) {
+    const needed = rows.length + 1;
+    if (needed > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needed - sheet.getMaxRows());
+    sheet.getRange(2, 1, rows.length, PAGOS_HEADERS.length).setValues(rows);
+  }
+  applyPagosSheetFormatting_(sheet);
   return rows.length;
 }
