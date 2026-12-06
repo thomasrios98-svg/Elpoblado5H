@@ -32,6 +32,8 @@ export function DataProvider({ children }) {
   const [recurringPatterns, setRecurringPatterns] = useState([]);
   const [repartoMovs, setRepartoMovs] = useState([]);
   const [repartoError, setRepartoError] = useState(null);
+  const [scheduledPayments, setScheduledPayments] = useState([]);
+  const [scheduledError, setScheduledError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -118,6 +120,17 @@ export function DataProvider({ children }) {
           setRepartoError(err);
         }
       ),
+      onSnapshot(
+        query(collection(db, 'scheduledPayments'), orderBy('createdAt', 'desc')),
+        (snap) => {
+          setScheduledPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          setScheduledError(null);
+        },
+        (err) => {
+          console.error('[finanzas] Firestore (scheduledPayments):', err);
+          setScheduledError(err);
+        }
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
@@ -193,6 +206,8 @@ export function DataProvider({ children }) {
       recurringPatterns,
       repartoMovs,
       repartoError,
+      scheduledPayments,
+      scheduledError,
       loading,
       error,
       sheetsSync,
@@ -230,6 +245,16 @@ export function DataProvider({ children }) {
           pushRepartoDeleteToSheet(id).catch(() => {});
         }
       },
+      addScheduledPayment: (data) =>
+        addDoc(collection(db, 'scheduledPayments'), {
+          ...data,
+          paidAmount: Number(data.paidAmount || 0),
+          status: data.status || 'pending',
+          createdAt: serverTimestamp(),
+        }),
+      updateScheduledPayment: (id, data) =>
+        updateDoc(doc(db, 'scheduledPayments', id), { ...data, updatedAt: serverTimestamp() }),
+      deleteScheduledPayment: (id) => deleteDoc(doc(db, 'scheduledPayments', id)),
     }),
     [
       movements,
@@ -237,6 +262,8 @@ export function DataProvider({ children }) {
       recurringPatterns,
       repartoMovs,
       repartoError,
+      scheduledPayments,
+      scheduledError,
       loading,
       error,
       sheetsSync,

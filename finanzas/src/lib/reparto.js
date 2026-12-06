@@ -1,4 +1,4 @@
-import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
 import { REPARTO, REPARTO_ACCOUNTS, isThirdPartyUnit, unitCommissionPct } from './constants.js';
 
 const START_MS = Date.parse(REPARTO.start);
@@ -552,6 +552,98 @@ export function computeReparto(movements, repartoMovs) {
 
 export function sectionTotal(balances, sec) {
   return r2(REPARTO_ACCOUNTS.filter((a) => a.sec === sec).reduce((s, a) => s + balances[a.id], 0));
+}
+
+const WEEKLY_OPS_CATEGORIES = ['Marina/Muelle', 'Gasolina'];
+
+/** Promedio semanal de gastos operativos fijos (marinos, muelle, gasolina) en las últimas 4 semanas. */
+export function weeklyOpsNeed(movements, todayStr) {
+  const from = format(subDays(parseISO(todayStr), 28), 'yyyy-MM-dd');
+  const total = movements
+    .filter(
+      (m) =>
+        m.type === 'expense' &&
+        !isThirdPartyUnit(m.unit) &&
+        m.date >= from &&
+        m.date <= todayStr &&
+        (WEEKLY_OPS_CATEGORIES.includes(m.category) ||
+          (m.category === 'Personal' && !/salario|gastos personales/i.test(m.description || '')))
+    )
+    .reduce((s, m) => s + Number(m.amount || 0), 0);
+  return r2(total / 4);
+}
+
+const PRIORITY_RANK = { alta: 0, media: 1, baja: 2 };
+
+/**
+ * Evalúa qué pagos programados ya se pueden pagar hoy sin afectar el colchón semanal
+ * de Operación ni tocar Préstamo (salvo pagos propios del préstamo).
+ */
+export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNeed) {
+  const opsTotal = sectionTotal(balances, 'ops');
+  const mantTotal = sectionTotal(balances, 'mant');
+  const preTotal = sectionTotal(balances, 'pre');
+  const salTotal = sectionTotal(balances, 'sal');
+
+  const potFree = {
+    ops: r2(Math.max(0, opsTotal - weeklyNeed)),
+    mant: r2(Math.max(0, mantTotal)),
+    pre: r2(Math.max(0, preTotal)),
+    sal: r2(Math.max(0, salTotal)),
+  };
+  const runningBudget = { ...potFree };
+
+  const pending = (scheduledPayments || [])
+    .filter((p) => p.status !== 'paid')
+    .map((p) => {
+      const totalAmount = r2(Number(p.totalAmount || 0));
+      const paidAmount = r2(Number(p.paidAmount || 0));
+      const remaining = r2(Math.max(0, totalAmount - paidAmount));
+      const sec = expenseSection({ category: p.category, description: p.title });
+      return { ...p, totalAmount, paidAmount, remaining, sec };
+    })
+    .filter((p) => p.remaining > 0)
+    .sort((a, b) => {
+      const pa = PRIORITY_RANK[a.priority] ?? 1;
+      const pb = PRIORITY_RANK[b.priority] ?? 1;
+      if (pa !== pb) return pa - pb;
+      if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+      if (a.dueDate && !b.dueDate) return -1;
+      if (!a.dueDate && b.dueDate) return 1;
+      return a.remaining - b.remaining;
+    });
+
+  let readyCount = 0;
+  let readyTotal = 0;
+  let totalPending = 0;
+
+  const items = pending.map((p) => {
+    totalPending = r2(totalPending + p.remaining);
+    const avail = runningBudget[p.sec] || 0;
+    let readiness = 'wait'; // 'ready' | 'partial' | 'wait'
+    let canPayNow = 0;
+    let missing = p.remaining;
+
+    if (avail >= p.remaining) {
+      readiness = 'ready';
+      canPayNow = p.remaining;
+      missing = 0;
+      runningBudget[p.sec] = r2(avail - p.remaining);
+      readyCount++;
+      readyTotal = r2(readyTotal + p.remaining);
+    } else if (avail > 0) {
+      readiness = 'partial';
+      canPayNow = avail;
+      missing = r2(p.remaining - avail);
+      runningBudget[p.sec] = 0;
+    }
+
+    return { ...p, readiness, canPayNow, missing };
+  });
+
+  const paid = (scheduledPayments || []).filter((p) => p.status === 'paid' || Number(p.paidAmount || 0) >= Number(p.totalAmount || 0));
+
+  return { items, paid, readyCount, readyTotal, totalPending, potFree, weeklyNeed };
 }
 
 export function nextInterest(todayStr) {

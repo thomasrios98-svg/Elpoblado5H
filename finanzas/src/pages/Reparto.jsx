@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { subDays, format, parseISO } from 'date-fns';
 import { useData } from '../context/DataContext';
 import {
   REPARTO,
@@ -19,14 +18,15 @@ import {
   binanceBuyRate,
   bsConversion,
   computeReparto,
+  evaluateScheduledPayments,
   fetchParaleloRate,
   nextInterest,
   sectionTotal,
+  weeklyOpsNeed,
 } from '../lib/reparto';
 
 const SEC_LABEL = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, s.label]));
 const ACC_SEC = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, a.sec]));
-const WEEKLY_CATEGORIES = ['Marina/Muelle', 'Gasolina'];
 
 function Move({ acc, amount, why, loan }) {
   return (
@@ -455,8 +455,17 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
 }
 
 export default function Reparto() {
-  const { movements, repartoMovs, repartoError, addMovement, updateMovement, addRepartoMov, deleteRepartoMov, loading } =
-    useData();
+  const {
+    movements,
+    repartoMovs,
+    repartoError,
+    scheduledPayments,
+    addMovement,
+    updateMovement,
+    addRepartoMov,
+    deleteRepartoMov,
+    loading,
+  } = useData();
   const today = todayISO();
   const [mv, setMv] = useState({ de: 'bofa6614', a: 'bofa4962', monto: '', fecha: todayISO(), nota: '', reponer: false });
   const [mvMsg, setMvMsg] = useState('');
@@ -498,20 +507,11 @@ export default function Reparto() {
   }, [needsRates, rates.loaded]);
 
   // Pagos semanales (marinos, muelle, gasolina): promedio de las últimas 4 semanas.
-  const weekly = useMemo(() => {
-    const from = format(subDays(parseISO(today), 28), 'yyyy-MM-dd');
-    const total = movements
-      .filter(
-        (m) =>
-          m.type === 'expense' &&
-          m.date >= from &&
-          m.date <= today &&
-          (WEEKLY_CATEGORIES.includes(m.category) ||
-            (m.category === 'Personal' && !/salario|gastos personales/i.test(m.description || '')))
-      )
-      .reduce((s, m) => s + Number(m.amount || 0), 0);
-    return total / 4;
-  }, [movements, today]);
+  const weekly = useMemo(() => weeklyOpsNeed(movements, today), [movements, today]);
+  const scheduledEval = useMemo(
+    () => evaluateScheduledPayments(scheduledPayments, balances, weekly),
+    [scheduledPayments, balances, weekly]
+  );
 
   const ni = nextInterest(today);
   const totals = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, sectionTotal(balances, s.id)]));
@@ -736,6 +736,14 @@ export default function Reparto() {
               </div>
             ))}
           </div>
+          {scheduledEval.readyCount > 0 && (
+            <div className="rep-note ok">
+              🟢 Ya puedes pagar <strong>{scheduledEval.readyCount}</strong> pago
+              {scheduledEval.readyCount === 1 ? '' : 's'} programado{scheduledEval.readyCount === 1 ? '' : 's'} (
+              <strong>{formatMoney(scheduledEval.readyTotal)}</strong>) sin tocar tu colchón semanal.{' '}
+              <Link to="/pagos">Ir a Pagos →</Link>
+            </div>
+          )}
           {thirdPartyDue > 0 && (
             <div className="rep-note warn">
               Apartado para <strong>Diego · La Bebada</strong>: <strong>{formatMoney(thirdPartyDue)}</strong> (fuera de tus 4 potes).{' '}

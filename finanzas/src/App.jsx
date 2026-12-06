@@ -11,6 +11,7 @@ import Recurring from './pages/Recurring';
 import AIAssistant from './pages/AIAssistant';
 import Reparto from './pages/Reparto';
 import Bebada from './pages/Bebada';
+import ScheduledPayments from './pages/ScheduledPayments';
 
 // Reportes carga exceljs/jspdf, que son pesados: se separan en su propio chunk.
 const Reports = lazy(() => import('./pages/Reports'));
@@ -26,6 +27,7 @@ export default function App() {
             <Route path="/saldos" element={<Balances />} />
             <Route path="/reparto" element={<Reparto />} />
             <Route path="/bebada" element={<Bebada />} />
+            <Route path="/pagos" element={<ScheduledPayments />} />
             <Route path="/rentabilidad" element={<Profitability />} />
             <Route path="/estadisticas" element={<Statistics />} />
             <Route path="/recurrentes" element={<Recurring />} />

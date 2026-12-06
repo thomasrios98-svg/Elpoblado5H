@@ -32,6 +32,12 @@ service cloud.firestore {
       allow create, update: if isValidRepartoMov(request.resource.data);
     }
 
+    match /scheduledPayments/{id} {
+      allow read: if true;
+      allow delete: if true;
+      allow create, update: if isValidScheduledPayment(request.resource.data);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
@@ -71,5 +77,15 @@ service cloud.firestore {
   function isValidRecurringPattern(d) {
     return d.key is string && d.key.size() > 0
       && d.status in ['pending', 'confirmed', 'dismissed'];
+  }
+
+  function isValidScheduledPayment(d) {
+    return d.title is string && d.title.size() > 0
+      && d.totalAmount is number && d.totalAmount > 0
+      && d.paidAmount is number && d.paidAmount >= 0
+      && d.status in ['pending', 'paid']
+      && d.priority in ['alta', 'media', 'baja']
+      && d.category is string && d.category.size() > 0
+      && d.scope in ['individual', 'general'];
   }
 }
