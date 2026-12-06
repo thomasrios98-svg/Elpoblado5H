@@ -37,6 +37,11 @@ const CONFIG = {
   // Palabras que indican eventos internos/personales que NO deben bloquear la web
   EXCLUDE_REGEX:
     /aceite|mantenim|cambio|recordatorio|reparac|mec[aá]nic|taller|an[aá]lisis|cuota|pr[eé]stamo|inter[eé]s|factura|mensualidad|suscripci[oó]n/i,
+
+  // Sincronización automática de gastos de salida (marino, muelle, gasolina) → Finanzas (Firestore)
+  FIREBASE_PROJECT_ID: 'elpoblado5h-finanzaz',
+  SALIDA_AUTO_START: '2026-12-07',
+  PERSONAL_OUTING_REGEX: /\b(thomas|papi|nelson)\b/i,
 };
 
 /* ========================================================================== *
@@ -293,6 +298,14 @@ function runSync_(dryRun) {
       deleted++;
     });
 
+    if (!dryRun) {
+      try {
+        syncSalidasToFinanzas_(blueEvents, tz, now);
+      } catch (err) {
+        Logger.log('⚠ Error sincronizando gastos de salidas a Finanzas: ' + err);
+      }
+    }
+
     Logger.log(
       (dryRun ? '[VISTA PREVIA] ' : '[SYNC OK] ') +
         'Sin cambios: ' +
@@ -386,4 +399,127 @@ function formatSummaryRange_(isAllDay, start, end, tz) {
     ' → ' +
     Utilities.formatDate(end, tz, 'yyyy-MM-dd HH:mm')
   );
+}
+
+/* ========================================================================== *
+ *  GASTOS AUTOMÁTICOS POR SALIDA → FINANZAS (scheduledPayments en Firestore) *
+ * ========================================================================== */
+
+const SALIDA_COSTS = {
+  kichi: { label: 'Kichi', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
+  yamaha: { label: 'Yamaha', marino: 50, muelle: 10, gasolina: 25, litros: '50 L' },
+  lukisea: { label: 'Luki Sea', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
+};
+
+/**
+ * Por cada salida comercial de lancha en el calendario Azul (fecha entre SALIDA_AUTO_START y hoy),
+ * suma automáticamente marino ($50), toque de muelle ($10) y gasolina ($15 Kichi/Luki Sea · $25 Yamaha)
+ * en Firestore `scheduledPayments` para que aparezcan solos en la pestaña Pagos.
+ */
+function syncSalidasToFinanzas_(blueEvents, tz, now) {
+  const todayStr = formatDateYmd_(now, tz);
+  const props = PropertiesService.getScriptProperties();
+  let processed = {};
+  try {
+    processed = JSON.parse(props.getProperty('FINANZAS_PROCESSED_SALIDAS') || '{}');
+  } catch (_e) {
+    processed = {};
+  }
+
+  let changed = false;
+  blueEvents.forEach(function (ev) {
+    const raw = (ev.getTitle() || '').trim();
+    if (!raw || CONFIG.EXCLUDE_REGEX.test(raw) || CONFIG.PERSONAL_OUTING_REGEX.test(raw)) return;
+
+    const boats = [];
+    if (/kichi/i.test(raw)) boats.push('kichi');
+    if (/yamaha|sx\s*230/i.test(raw)) boats.push('yamaha');
+    if (/luki\s*sea/i.test(raw)) boats.push('lukisea');
+    if (boats.length === 0) return;
+
+    const isAllDay = ev.isAllDayEvent();
+    const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
+    const dateStr = formatDateYmd_(start, tz);
+    if (dateStr < CONFIG.SALIDA_AUTO_START || dateStr > todayStr) return;
+
+    boats.forEach(function (unit) {
+      const key = dateStr + '|' + unit;
+      if (processed[key]) return;
+      const cfg = SALIDA_COSTS[unit];
+      if (!cfg) return;
+
+      incrementScheduledSalida_(unit, 'marino', 'Marinos pendientes — ' + cfg.label, 'Personal', cfg.marino, 'Salida ' + dateStr + ' × $' + cfg.marino);
+      incrementScheduledSalida_(unit, 'muelle', 'Toques de muelle pendientes — ' + cfg.label, 'Marina/Muelle', cfg.muelle, 'Toque ' + dateStr + ' × $' + cfg.muelle);
+      incrementScheduledSalida_(unit, 'gasolina', 'Gasolina por reponer — ' + cfg.label, 'Gasolina', cfg.gasolina, 'Salida ' + dateStr + ' (~' + cfg.litros + ' · $' + cfg.gasolina + ')');
+
+      processed[key] = true;
+      changed = true;
+      Logger.log('⛵ Gastos de salida sumados a Pagos: ' + key);
+    });
+  });
+
+  if (changed) {
+    props.setProperty('FINANZAS_PROCESSED_SALIDAS', JSON.stringify(processed));
+  }
+}
+
+function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNote) {
+  const docId = 'sp_salida_' + kind + '_' + unit;
+  const base =
+    'https://firestore.googleapis.com/v1/projects/' +
+    CONFIG.FIREBASE_PROJECT_ID +
+    '/databases/(default)/documents/scheduledPayments/' +
+    encodeURIComponent(docId);
+
+  let currentTotal = 0;
+  let currentPaid = 0;
+  let currentStatus = 'paid';
+  let currentNote = '';
+
+  const getRes = UrlFetchApp.fetch(base, { method: 'get', muteHttpExceptions: true });
+  if (getRes.getResponseCode() === 200) {
+    const doc = JSON.parse(getRes.getContentText() || '{}');
+    const f = doc.fields || {};
+    currentStatus = (f.status && f.status.stringValue) || 'pending';
+    currentTotal = Number((f.totalAmount && (f.totalAmount.doubleValue || f.totalAmount.integerValue)) || 0);
+    currentPaid = Number((f.paidAmount && (f.paidAmount.doubleValue || f.paidAmount.integerValue)) || 0);
+    currentNote = (f.note && f.note.stringValue) || '';
+  }
+
+  // Si ya estaba pagado (o no existía), arranca un acumulador nuevo; si seguía pendiente, se suma encima.
+  const isFresh = currentStatus === 'paid' || currentTotal <= 0;
+  const nextTotal = Math.round(((isFresh ? 0 : currentTotal) + addAmount) * 100) / 100;
+  const nextPaid = isFresh ? 0 : currentPaid;
+  const nextNote = isFresh || !currentNote ? addNote : currentNote + ' · ' + addNote;
+  const nowIso = new Date().toISOString();
+
+  const fields = {
+    title: { stringValue: title },
+    totalAmount: { doubleValue: nextTotal },
+    paidAmount: { doubleValue: nextPaid },
+    status: { stringValue: 'pending' },
+    priority: { stringValue: 'alta' },
+    dueDate: { nullValue: null },
+    category: { stringValue: category },
+    scope: { stringValue: 'individual' },
+    unit: { stringValue: unit },
+    monthly: { booleanValue: false },
+    salidaKind: { stringValue: kind },
+    note: { stringValue: nextNote },
+    updatedAt: { timestampValue: nowIso },
+  };
+  if (isFresh) {
+    fields.createdAt = { timestampValue: nowIso };
+  }
+
+  const patchRes = UrlFetchApp.fetch(base, {
+    method: 'patch',
+    contentType: 'application/json',
+    payload: JSON.stringify({ fields: fields }),
+    muteHttpExceptions: true,
+  });
+  const code = patchRes.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error('Firestore PATCH ' + docId + ' HTTP ' + code);
+  }
 }
