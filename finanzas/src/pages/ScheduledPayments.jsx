@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { addMonths, format, parseISO } from 'date-fns';
 import { useData } from '../context/DataContext';
 import StatCard from '../components/StatCard';
 import {
@@ -61,6 +62,7 @@ export default function ScheduledPayments() {
     category: 'Mantenimiento',
     scope: 'general',
     unit: 'apto5h',
+    monthly: false,
     note: '',
   });
   const [saving, setSaving] = useState(false);
@@ -70,6 +72,11 @@ export default function ScheduledPayments() {
   const [payingId, setPayingId] = useState(null);
   const [payForm, setPayForm] = useState({ amount: '', method: '', date: todayISO(), note: '' });
   const [payBusy, setPayBusy] = useState(false);
+
+  // Drawer de edición inline
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState({ title: '', totalAmount: '', priority: 'alta', dueDate: '', monthly: false, note: '' });
+  const [editBusy, setEditBusy] = useState(false);
 
   const { balances } = useMemo(() => computeReparto(movements, repartoMovs), [movements, repartoMovs]);
   const weeklyNeed = useMemo(() => weeklyOpsNeed(movements, today), [movements, today]);
@@ -95,9 +102,10 @@ export default function ScheduledPayments() {
         category: form.category,
         scope: form.scope,
         unit: form.scope === 'individual' ? form.unit : null,
+        monthly: Boolean(form.monthly),
         note: form.note.trim() || null,
       });
-      setForm((f) => ({ ...f, title: '', totalAmount: '', dueDate: '', note: '' }));
+      setForm((f) => ({ ...f, title: '', totalAmount: '', dueDate: '', monthly: false, note: '' }));
       setMsg('Pago programado guardado.');
     } catch (err) {
       setMsg('No se pudo guardar: ' + (err?.message || String(err)));
@@ -106,7 +114,46 @@ export default function ScheduledPayments() {
     }
   }
 
+  function openEdit(item) {
+    setPayingId(null);
+    setEditingId(item.id);
+    setEditForm({
+      title: item.title || '',
+      totalAmount: String(item.totalAmount || ''),
+      priority: item.priority || 'media',
+      dueDate: item.dueDate || '',
+      monthly: Boolean(item.monthly),
+      note: item.note || '',
+    });
+  }
+
+  async function saveEdit(item) {
+    const amt = Number(editForm.totalAmount);
+    if (!editForm.title.trim() || !(amt > 0) || editBusy) return;
+    setEditBusy(true);
+    try {
+      const cleanAmt = Math.round(amt * 100) / 100;
+      const done = item.paidAmount >= cleanAmt - 0.005;
+      await updateScheduledPayment(item.id, {
+        title: editForm.title.trim(),
+        totalAmount: cleanAmt,
+        priority: editForm.priority,
+        dueDate: editForm.dueDate || null,
+        monthly: Boolean(editForm.monthly),
+        note: editForm.note.trim() || null,
+        status: done ? 'paid' : 'pending',
+      });
+      setEditingId(null);
+      setMsg(`Actualizado: ${editForm.title.trim()}.`);
+    } catch (err) {
+      setMsg('No se pudo actualizar: ' + (err?.message || String(err)));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
   function openPay(item) {
+    setEditingId(null);
     setPayingId(item.id);
     setPayForm({
       amount: (item.readiness === 'partial' ? item.canPayNow : item.remaining).toFixed(2),
@@ -141,8 +188,31 @@ export default function ScheduledPayments() {
         status: done ? 'paid' : 'pending',
         lastPaidDate: payForm.date || todayISO(),
       });
+      let repeatedMsg = '';
+      if (done && item.monthly) {
+        const baseDate = item.dueDate || payForm.date || todayISO();
+        const nextDue = format(addMonths(parseISO(baseDate), 1), 'yyyy-MM-dd');
+        await addScheduledPayment({
+          title: item.title,
+          totalAmount: item.totalAmount,
+          paidAmount: 0,
+          status: 'pending',
+          priority: item.priority || 'media',
+          dueDate: nextDue,
+          category: item.category || 'Otros',
+          scope: item.scope || 'general',
+          unit: item.scope === 'individual' ? item.unit || null : null,
+          monthly: true,
+          note: item.note || null,
+        });
+        repeatedMsg = ` Programado el siguiente para el ${formatDate(nextDue)}.`;
+      }
       setPayingId(null);
-      setMsg(done ? `Pagado completo: ${item.title}.` : `Abono de ${formatMoney(cleanAmt)} registrado en ${item.title}.`);
+      setMsg(
+        done
+          ? `Pagado completo: ${item.title}.${repeatedMsg}`
+          : `Abono de ${formatMoney(cleanAmt)} registrado en ${item.title}.`
+      );
     } catch (err) {
       setMsg('Error al registrar pago: ' + (err?.message || String(err)));
     } finally {
@@ -203,6 +273,11 @@ export default function ScheduledPayments() {
                 <div className="rep-sec-head" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <div>
                     <strong>{item.title}</strong>{' '}
+                    {item.monthly && (
+                      <span className="badge general" style={{ fontSize: 11, marginRight: 4 }}>
+                        🔁 Mensual
+                      </span>
+                    )}
                     <span className="text-muted" style={{ fontSize: 12 }}>
                       · Prioridad {PRIORITY_LABELS[item.priority] || item.priority} · {SEC_LABEL[item.sec]} ({item.category})
                       {item.scope === 'individual' && item.unit ? ` · ${UNIT_LABELS[item.unit] || item.unit}` : ' · General'}
@@ -230,10 +305,84 @@ export default function ScheduledPayments() {
                   <button type="button" className="btn small" onClick={() => (payingId === item.id ? setPayingId(null) : openPay(item))}>
                     {payingId === item.id ? 'Cancelar' : 'Pagar / Abonar'}
                   </button>
+                  <button
+                    type="button"
+                    className="btn secondary small"
+                    onClick={() => (editingId === item.id ? setEditingId(null) : openEdit(item))}
+                  >
+                    {editingId === item.id ? 'Cerrar edición' : 'Editar'}
+                  </button>
                   <button type="button" className="btn danger small" onClick={() => handleDelete(item)}>
                     Borrar
                   </button>
                 </div>
+
+                {editingId === item.id && (
+                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                    <div className="form-grid">
+                      <div className="field" style={{ gridColumn: '1 / -1' }}>
+                        <label>Concepto</label>
+                        <input
+                          type="text"
+                          value={editForm.title}
+                          onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Monto total (USD)</label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={editForm.totalAmount}
+                          onChange={(e) => setEditForm((f) => ({ ...f, totalAmount: e.target.value }))}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Prioridad</label>
+                        <select value={editForm.priority} onChange={(e) => setEditForm((f) => ({ ...f, priority: e.target.value }))}>
+                          <option value="alta">Alta</option>
+                          <option value="media">Media</option>
+                          <option value="baja">Baja</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>Fecha límite</label>
+                        <input
+                          type="date"
+                          value={editForm.dueDate}
+                          onChange={(e) => setEditForm((f) => ({ ...f, dueDate: e.target.value }))}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Nota</label>
+                        <input
+                          type="text"
+                          value={editForm.note}
+                          onChange={(e) => setEditForm((f) => ({ ...f, note: e.target.value }))}
+                        />
+                      </div>
+                      <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={editForm.monthly}
+                          onChange={(e) => setEditForm((f) => ({ ...f, monthly: e.target.checked }))}
+                        />
+                        <span>Se repite todos los meses (crea el del mes siguiente al pagarlo)</span>
+                      </label>
+                    </div>
+                    <div className="btn-row" style={{ marginTop: 10 }}>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={editBusy || !editForm.title.trim() || !(Number(editForm.totalAmount) > 0)}
+                        onClick={() => saveEdit(item)}
+                      >
+                        {editBusy ? 'Guardando…' : 'Guardar cambios'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {payingId === item.id && (
                   <div
@@ -381,6 +530,14 @@ export default function ScheduledPayments() {
               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
             />
           </div>
+          <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={form.monthly}
+              onChange={(e) => setForm((f) => ({ ...f, monthly: e.target.checked }))}
+            />
+            <span>Se repite todos los meses (ej. Marina, Condominio — crea el mes siguiente al pagarlo)</span>
+          </label>
         </div>
         <div className="btn-row" style={{ marginTop: 12 }}>
           <button type="submit" className="btn" disabled={saving || !form.title.trim() || !(Number(form.totalAmount) > 0)}>
