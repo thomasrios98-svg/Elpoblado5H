@@ -7,6 +7,7 @@ import {
   EXPENSE_CATEGORIES,
   EXPENSE_SCOPES,
   PAYMENT_METHODS,
+  REPARTO_ACCOUNTS,
   REPARTO_SECTIONS,
   UNIT_LABELS,
   UNITS,
@@ -15,6 +16,14 @@ import { formatDate, formatMoney, todayISO } from '../lib/format';
 import { computeReparto, evaluateScheduledPayments, weeklyOpsNeed } from '../lib/reparto';
 
 const SEC_LABEL = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, s.label]));
+const ACC_SEC = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, a.sec]));
+const TARGET_ACC_BY_METHOD_SEC = {
+  binance: { pre: 'usdt', mant: 'sol', sal: 'eth', ops: 'btc' },
+  pago_movil: { pre: 'usdt', mant: 'sol', sal: 'eth', ops: 'btc' },
+  zelle: { pre: 'bofa6614', mant: 'chase_mant', sal: 'bofa4962', ops: 'chase_ops' },
+  tarjeta: { pre: 'bofa6614', mant: 'chase_mant', sal: 'bofa4962', ops: 'chase_ops' },
+  efectivo: { pre: 'efectivo', mant: 'efectivo', sal: 'efectivo', ops: 'efectivo' },
+};
 const PRIORITY_LABELS = { alta: 'Alta', media: 'Media', baja: 'Baja' };
 const OWN_UNITS = UNITS.filter((u) => !u.thirdParty);
 
@@ -44,7 +53,9 @@ function ReadinessBadge({ item }) {
   }
   return (
     <span className="badge expense" style={{ whiteSpace: 'nowrap' }}>
-      🔴 Esperar · faltan {formatMoney(item.missing)} en {SEC_LABEL[item.sec]}
+      {item.remaining <= 100
+        ? `🟠 Faltan ${formatMoney(item.missing)} en ${SEC_LABEL[item.sec]} (puedes prestar de otro pote)`
+        : `🔴 Esperar · faltan ${formatMoney(item.missing)} en ${SEC_LABEL[item.sec]}`}
     </span>
   );
 }
@@ -56,6 +67,7 @@ export default function ScheduledPayments() {
     scheduledPayments,
     scheduledError,
     addMovement,
+    addRepartoMov,
     addScheduledPayment,
     updateScheduledPayment,
     deleteScheduledPayment,
@@ -79,7 +91,7 @@ export default function ScheduledPayments() {
 
   // Drawer de pago / abono inline
   const [payingId, setPayingId] = useState(null);
-  const [payForm, setPayForm] = useState({ amount: '', method: '', date: todayISO(), note: '' });
+  const [payForm, setPayForm] = useState({ amount: '', method: '', date: todayISO(), note: '', borrowFrom: '' });
   const [payBusy, setPayBusy] = useState(false);
 
   // Drawer de edición inline
@@ -173,6 +185,7 @@ export default function ScheduledPayments() {
       method: '',
       date: todayISO(),
       note: item.note || '',
+      borrowFrom: '',
     });
   }
 
@@ -203,6 +216,21 @@ export default function ScheduledPayments() {
         status: done ? 'paid' : 'pending',
         lastPaidDate: payForm.date || todayISO(),
       });
+      let loanMsg = '';
+      if (payForm.borrowFrom && ACC_SEC[payForm.borrowFrom] && ACC_SEC[payForm.borrowFrom] !== item.sec) {
+        const toAcc = TARGET_ACC_BY_METHOD_SEC[payForm.method]?.[item.sec] || 'btc';
+        if (toAcc !== payForm.borrowFrom) {
+          await addRepartoMov({
+            fecha: payForm.date || todayISO(),
+            de: payForm.borrowFrom,
+            a: toAcc,
+            monto: cleanAmt,
+            reponer: true,
+            nota: `Préstamo interno para pagar: ${item.title}`,
+          });
+          loanMsg = ` Se anotó préstamo interno (${SEC_LABEL[item.sec]} → ${SEC_LABEL[ACC_SEC[payForm.borrowFrom]]}) para reponerse solo.`;
+        }
+      }
       let repeatedMsg = '';
       if (done && item.monthly) {
         const baseDate = item.dueDate || payForm.date || todayISO();
@@ -225,8 +253,8 @@ export default function ScheduledPayments() {
       setPayingId(null);
       setMsg(
         done
-          ? `Pagado completo: ${item.title}.${repeatedMsg}`
-          : `Abono de ${formatMoney(cleanAmt)} registrado en ${item.title}.`
+          ? `Pagado completo: ${item.title}.${repeatedMsg}${loanMsg}`
+          : `Abono de ${formatMoney(cleanAmt)} registrado en ${item.title}.${loanMsg}`
       );
     } catch (err) {
       setMsg('Error al registrar pago: ' + (err?.message || String(err)));
@@ -557,6 +585,20 @@ export default function ScheduledPayments() {
                           value={payForm.note}
                           onChange={(e) => setPayForm((f) => ({ ...f, note: e.target.value }))}
                         />
+                      </div>
+                      <div className="field" style={{ gridColumn: '1 / -1' }}>
+                        <label>¿Lo sacaste prestado de otro pote? (se repone solo en próximos cobros)</label>
+                        <select
+                          value={payForm.borrowFrom}
+                          onChange={(e) => setPayForm((f) => ({ ...f, borrowFrom: e.target.value }))}
+                        >
+                          <option value="">No — salió de su pote normal ({SEC_LABEL[item.sec]})</option>
+                          {REPARTO_ACCOUNTS.filter((a) => a.sec !== item.sec).map((a) => (
+                            <option key={a.id} value={a.id}>
+                              Sí, prestado de {a.label} ({SEC_LABEL[a.sec]})
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                     <div className="btn-row" style={{ marginTop: 10 }}>
