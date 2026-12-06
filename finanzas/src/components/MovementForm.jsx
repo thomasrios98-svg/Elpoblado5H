@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { UNITS, UNIT_LABELS, PAYMENT_METHODS, EXPENSE_CATEGORIES, EXPENSE_SCOPES } from '../lib/constants';
 import { todayISO } from '../lib/format';
 import { fetchBcvEurRate } from '../lib/exchangeRate';
-import { bsConversion, fetchParaleloRate } from '../lib/reparto';
+import { BINANCE_BUY_FEE_PCT, binanceBuyRate, bsConversion, fetchParaleloRate } from '../lib/reparto';
 import { formatMoney } from '../lib/format';
 
 const emptyForm = () => ({
@@ -68,7 +68,7 @@ export default function MovementForm({ editingMovement, onSubmit, onCancelEdit }
     fetchParaleloRate()
       .then((p) => {
         setParalelo(p);
-        setForm((f) => (f.binanceRate ? f : { ...f, binanceRate: p.rate.toFixed(2) }));
+        setForm((f) => (f.binanceRate ? f : { ...f, binanceRate: binanceBuyRate(p.rate).toFixed(2) }));
       })
       .catch(() => setParalelo({ error: true }));
   }, [form.currency, paralelo]);
@@ -322,7 +322,7 @@ export default function MovementForm({ editingMovement, onSubmit, onCancelEdit }
               />
               <span className="text-muted" style={{ fontSize: 11 }}>
                 {paralelo?.rate
-                  ? `Paralelo ahora: ${paralelo.rate.toFixed(2)}. Pon la que te dio Binance.`
+                  ? `Paralelo ${paralelo.rate.toFixed(2)} + ${BINANCE_BUY_FEE_PCT}% = ${binanceBuyRate(paralelo.rate).toFixed(2)} (con comisión).`
                   : paralelo?.error
                     ? 'No cargó el paralelo: escríbela.'
                     : 'Consultando paralelo…'}

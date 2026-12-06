@@ -15,6 +15,8 @@ import { formatMoney, formatDate, todayISO } from '../lib/format';
 import { fetchBcvEurRate } from '../lib/exchangeRate';
 import {
   allocate,
+  BINANCE_BUY_FEE_PCT,
+  binanceBuyRate,
   bsConversion,
   computeReparto,
   fetchParaleloRate,
@@ -197,7 +199,7 @@ function PendingItem({ item, rates, onDone }) {
     if (needsRate && !bcv && rates.bcv) setBcv(rates.bcv.toFixed(2));
   }, [needsRate, bcv, rates.bcv]);
   useEffect(() => {
-    if (needsRate && !binance && rates.paralelo) setBinance(rates.paralelo.toFixed(2));
+    if (needsRate && !binance && rates.paralelo) setBinance(binanceBuyRate(rates.paralelo).toFixed(2));
   }, [needsRate, binance, rates.paralelo]);
 
   // Bs recibidos = monto en Bs guardado si existe, o USD registrado × tasa BCV.
@@ -256,7 +258,11 @@ function PendingItem({ item, rates, onDone }) {
           <div className="field">
             <label>Tasa Binance al cambiar</label>
             <input type="number" min="0" step="0.01" value={binance} onChange={(e) => setBinance(e.target.value)} placeholder="Bs por USDT" />
-            <span className="rep-hint">{rates.paralelo ? `Paralelo ahora: ${rates.paralelo.toFixed(2)}` : 'Escríbela'}</span>
+            <span className="rep-hint">
+              {rates.paralelo
+                ? `Paralelo ${rates.paralelo.toFixed(2)} + ${BINANCE_BUY_FEE_PCT}% = ${binanceBuyRate(rates.paralelo).toFixed(2)}`
+                : 'Escríbela'}
+            </span>
           </div>
           <div className="field">
             <label>Bs usados o que dejo en cuenta (Bs)</label>
@@ -317,7 +323,7 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
     if (needsRate && !bcv && rates.bcv) setBcv(rates.bcv.toFixed(2));
   }, [needsRate, bcv, rates.bcv]);
   useEffect(() => {
-    if (needsRate && !binance && rates.paralelo) setBinance(rates.paralelo.toFixed(2));
+    if (needsRate && !binance && rates.paralelo) setBinance(binanceBuyRate(rates.paralelo).toFixed(2));
   }, [needsRate, binance, rates.paralelo]);
 
   const totalBs = ordered.reduce((s, i) => s + (i.mv.reparto?.bs || Number(i.mv.amount || 0) * Number(bcv || 0)), 0);
@@ -407,7 +413,11 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
           <div className="field">
             <label>Tasa Binance al cambiar</label>
             <input type="number" min="0" step="0.01" value={binance} onChange={(e) => setBinance(e.target.value)} placeholder="Bs por USDT" />
-            <span className="rep-hint">{rates.paralelo ? `Paralelo ahora: ${rates.paralelo.toFixed(2)}` : 'Escríbela'}</span>
+            <span className="rep-hint">
+              {rates.paralelo
+                ? `Paralelo ${rates.paralelo.toFixed(2)} + ${BINANCE_BUY_FEE_PCT}% = ${binanceBuyRate(rates.paralelo).toFixed(2)}`
+                : 'Escríbela'}
+            </span>
           </div>
           <div className="field">
             <label>Bs usados o que dejo en cuenta (Bs)</label>

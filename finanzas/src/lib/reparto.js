@@ -172,7 +172,15 @@ function takeThirdPartyReimbursements(pendingAdv, ownerShare, world) {
 }
 
 export const BINANCE_MIN_CONVERT = 5;
+export const BINANCE_BUY_FEE_PCT = 1.5;
 const BINANCE_CONVERT_COINS = ['sol', 'eth', 'btc'];
+
+/** Tasa efectiva de compra de USDT incluyendo el 1.5% de comisión. */
+export function binanceBuyRate(baseRate) {
+  const n = Number(baseRate || 0);
+  if (!(n > 0)) return 0;
+  return r2(n * (1 + BINANCE_BUY_FEE_PCT / 100));
+}
 
 /**
  * En Binance no se puede convertir menos de $5 USD por moneda (SOL, ETH, BTC).
