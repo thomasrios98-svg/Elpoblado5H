@@ -18,6 +18,13 @@ const SEC_LABEL = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, s.label]
 const PRIORITY_LABELS = { alta: 'Alta', media: 'Media', baja: 'Baja' };
 const OWN_UNITS = UNITS.filter((u) => !u.thirdParty);
 
+// Costos operativos estándar por salida (gasolina a ~$0.50/L: 30L pequeñas, 50L Yamaha).
+const SALIDA_BOATS = [
+  { id: 'kichi', label: 'Kichi (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
+  { id: 'yamaha', label: 'Yamaha (40–50 L)', marino: 50, muelle: 10, gasolina: 25, litros: '50 L' },
+  { id: 'lukisea', label: 'Luki Sea (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
+];
+
 function ReadinessBadge({ item }) {
   if (item.readiness === 'ready') {
     return (
@@ -77,6 +84,10 @@ export default function ScheduledPayments() {
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({ title: '', totalAmount: '', priority: 'alta', dueDate: '', monthly: false, note: '' });
   const [editBusy, setEditBusy] = useState(false);
+
+  // Sumador rápido de costos por salida (marino + toque de muelle + gasolina)
+  const [salidaForm, setSalidaForm] = useState({ unit: 'kichi', date: todayISO(), count: 1 });
+  const [salidaBusy, setSalidaBusy] = useState(false);
 
   const { balances } = useMemo(() => computeReparto(movements, repartoMovs), [movements, repartoMovs]);
   const weeklyNeed = useMemo(() => weeklyOpsNeed(movements, today), [movements, today]);
@@ -226,6 +237,76 @@ export default function ScheduledPayments() {
     }
   }
 
+  async function handleAddSalida(e) {
+    e.preventDefault();
+    const boat = SALIDA_BOATS.find((b) => b.id === salidaForm.unit) || SALIDA_BOATS[0];
+    const n = Math.max(1, Math.round(Number(salidaForm.count) || 1));
+    if (salidaBusy) return;
+    setSalidaBusy(true);
+    setMsg('');
+    try {
+      const unitLabel = UNIT_LABELS[boat.id] || boat.id;
+      const dateTag = formatDate(salidaForm.date || todayISO());
+      const parts = [
+        {
+          kind: 'marino',
+          title: `Marinos pendientes — ${unitLabel}`,
+          amount: boat.marino * n,
+          category: 'Personal',
+          addNote: `${n} salida${n === 1 ? '' : 's'} (${dateTag}) × $${boat.marino}`,
+        },
+        {
+          kind: 'muelle',
+          title: `Toques de muelle pendientes — ${unitLabel}`,
+          amount: boat.muelle * n,
+          category: 'Marina/Muelle',
+          addNote: `${n} toque${n === 1 ? '' : 's'} (${dateTag}) × $${boat.muelle}`,
+        },
+        {
+          kind: 'gasolina',
+          title: `Gasolina por reponer — ${unitLabel}`,
+          amount: boat.gasolina * n,
+          category: 'Gasolina',
+          addNote: `${n} salida${n === 1 ? '' : 's'} (${dateTag}) × ~${boat.litros} ($${boat.gasolina})`,
+        },
+      ];
+
+      for (const part of parts) {
+        const existing = scheduledPayments.find(
+          (p) => p.status !== 'paid' && p.salidaKind === part.kind && p.unit === boat.id
+        );
+        if (existing) {
+          const nextTotal = Math.round((Number(existing.totalAmount || 0) + part.amount) * 100) / 100;
+          const nextNote = existing.note ? `${existing.note} · ${part.addNote}` : part.addNote;
+          await updateScheduledPayment(existing.id, { totalAmount: nextTotal, note: nextNote });
+        } else {
+          await addScheduledPayment({
+            title: part.title,
+            totalAmount: part.amount,
+            paidAmount: 0,
+            status: 'pending',
+            priority: 'alta',
+            dueDate: null,
+            category: part.category,
+            scope: 'individual',
+            unit: boat.id,
+            monthly: false,
+            salidaKind: part.kind,
+            note: part.addNote,
+          });
+        }
+      }
+      const totalAdded = (boat.marino + boat.muelle + boat.gasolina) * n;
+      setMsg(
+        `Sumados gastos de ${n} salida${n === 1 ? '' : 's'} de ${unitLabel} (+${formatMoney(totalAdded)}: marino $${boat.marino * n}, muelle $${boat.muelle * n}, gasolina $${boat.gasolina * n}).`
+      );
+    } catch (err) {
+      setMsg('No se pudo sumar la salida: ' + (err?.message || String(err)));
+    } finally {
+      setSalidaBusy(false);
+    }
+  }
+
   if (loading) return <div className="empty-state">Cargando datos…</div>;
 
   return (
@@ -258,6 +339,49 @@ export default function ScheduledPayments() {
           {msg}
         </div>
       )}
+
+      <form className="card" style={{ marginTop: 16 }} onSubmit={handleAddSalida}>
+        <div className="section-title">⛽ Sumar gastos de salida (marino + muelle + gasolina)</div>
+        <p className="text-muted" style={{ fontSize: 13, marginTop: -6 }}>
+          Cada vez que salga una lancha, súmala aquí en 1 clic: acumula automático el marino ($50), toque de muelle ($10) y gasolina
+          estimada ($15 Kichi/Luki Sea · $25 Yamaha) para tener el total listo el lunes.
+        </p>
+        <div className="form-grid">
+          <div className="field">
+            <label>Lancha</label>
+            <select value={salidaForm.unit} onChange={(e) => setSalidaForm((f) => ({ ...f, unit: e.target.value }))}>
+              {SALIDA_BOATS.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label} — ${b.marino + b.muelle + b.gasolina}/salida
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>Cantidad de salidas</label>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={salidaForm.count}
+              onChange={(e) => setSalidaForm((f) => ({ ...f, count: e.target.value }))}
+            />
+          </div>
+          <div className="field">
+            <label>Fecha</label>
+            <input
+              type="date"
+              value={salidaForm.date}
+              onChange={(e) => setSalidaForm((f) => ({ ...f, date: e.target.value }))}
+            />
+          </div>
+        </div>
+        <div className="btn-row" style={{ marginTop: 10 }}>
+          <button type="submit" className="btn small" disabled={salidaBusy}>
+            {salidaBusy ? 'Sumando…' : '+ Sumar gastos de salida'}
+          </button>
+        </div>
+      </form>
 
       <div className="card" style={{ marginTop: 16 }}>
         <div className="section-title">Pendientes por pagar ({evalRes.items.length})</div>
