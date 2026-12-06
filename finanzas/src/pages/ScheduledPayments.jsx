@@ -194,8 +194,10 @@ export default function ScheduledPayments() {
       });
       const nextPaid = Math.round((item.paidAmount + cleanAmt) * 100) / 100;
       const done = nextPaid >= item.totalAmount - 0.005;
+      const finalTotal = done && nextPaid > item.totalAmount ? nextPaid : item.totalAmount;
       await updateScheduledPayment(item.id, {
-        paidAmount: done ? item.totalAmount : nextPaid,
+        totalAmount: finalTotal,
+        paidAmount: done ? finalTotal : nextPaid,
         status: done ? 'paid' : 'pending',
         lastPaidDate: payForm.date || todayISO(),
       });
@@ -518,11 +520,10 @@ export default function ScheduledPayments() {
                   >
                     <div className="form-grid">
                       <div className="field">
-                        <label>Monto a pagar / abonar (USD)</label>
+                        <label>Monto real pagado (USD — puedes poner más o menos del estimado)</label>
                         <input
                           type="number"
                           min="0.01"
-                          max={item.remaining}
                           step="0.01"
                           value={payForm.amount}
                           onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))}
