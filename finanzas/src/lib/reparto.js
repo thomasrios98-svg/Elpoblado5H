@@ -576,14 +576,34 @@ export function weeklyOpsNeed(movements, todayStr) {
 const PRIORITY_RANK = { alta: 0, media: 1, baja: 2 };
 
 /**
+ * Prioridad de uso del Efectivo Tucacas:
+ * 1 = Marinos y toques de muelle
+ * 2 = Mensualidad de la marina y mensualidad de Richard (si sobra efectivo)
+ * 0 = No prioritario para efectivo de Tucacas
+ */
+function tucacasCashTier(p) {
+  const txt = `${p.title || ''} ${p.note || ''}`;
+  if (p.salidaKind === 'marino' || p.salidaKind === 'muelle' || /marinos?\b|toques?\s+de\s+muelle/i.test(txt)) {
+    return 1;
+  }
+  if (p.category === 'Marina/Muelle' || (/richard/i.test(txt) && /mensualidad/i.test(txt))) {
+    return 2;
+  }
+  return 0;
+}
+
+/**
  * Evalúa qué pagos programados ya se pueden pagar hoy sin afectar el colchón semanal
  * de Operación ni tocar Préstamo (salvo pagos propios del préstamo).
+ * Prioriza el Efectivo Tucacas primero para marinos y toques de muelle, y si sobra,
+ * para mensualidad de la marina y mensualidad de Richard.
  */
 export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNeed) {
   const opsTotal = sectionTotal(balances, 'ops');
   const mantTotal = sectionTotal(balances, 'mant');
   const preTotal = sectionTotal(balances, 'pre');
   const salTotal = sectionTotal(balances, 'sal');
+  const tucacasCashTotal = r2(Math.max(0, Number(balances.efectivo || 0)));
 
   const potFree = {
     ops: r2(Math.max(0, opsTotal - weeklyNeed)),
@@ -591,7 +611,6 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     pre: r2(Math.max(0, preTotal)),
     sal: r2(Math.max(0, salTotal)),
   };
-  const runningBudget = { ...potFree };
 
   const pending = (scheduledPayments || [])
     .filter((p) => p.status !== 'paid')
@@ -600,10 +619,14 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
       const paidAmount = r2(Number(p.paidAmount || 0));
       const remaining = r2(Math.max(0, totalAmount - paidAmount));
       const sec = expenseSection({ category: p.category, description: p.title });
-      return { ...p, totalAmount, paidAmount, remaining, sec };
+      const cashTier = tucacasCashTier(p);
+      return { ...p, totalAmount, paidAmount, remaining, sec, cashTier };
     })
     .filter((p) => p.remaining > 0)
     .sort((a, b) => {
+      // Primero los cubribles con Efectivo Tucacas (Tier 1: marinos/muelle), luego prioridad normal
+      if (a.cashTier === 1 && b.cashTier !== 1) return -1;
+      if (b.cashTier === 1 && a.cashTier !== 1) return 1;
       const pa = PRIORITY_RANK[a.priority] ?? 1;
       const pb = PRIORITY_RANK[b.priority] ?? 1;
       if (pa !== pb) return pa - pb;
@@ -613,37 +636,58 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
       return a.remaining - b.remaining;
     });
 
+  // Paso 1: asignar Efectivo Tucacas por prioridad (Tier 1 -> Tier 2)
+  let remCash = tucacasCashTotal;
+  const cashAlloc = new Map();
+  for (const tier of [1, 2]) {
+    for (const p of pending) {
+      if (p.cashTier !== tier || !(remCash > 0)) continue;
+      const use = r2(Math.min(remCash, p.remaining));
+      if (use > 0) {
+        cashAlloc.set(p.id, use);
+        remCash = r2(remCash - use);
+      }
+    }
+  }
+  const cashUsed = r2(tucacasCashTotal - remCash);
+  const runningBudget = {
+    ...potFree,
+    // El efectivo ya reservado a pagos locales no se vuelve a contar en ops libre
+    ops: r2(Math.max(0, opsTotal - cashUsed - weeklyNeed)),
+  };
+
   let readyCount = 0;
   let readyTotal = 0;
   let totalPending = 0;
 
   const items = pending.map((p) => {
     totalPending = r2(totalPending + p.remaining);
-    const avail = runningBudget[p.sec] || 0;
-    let readiness = 'wait'; // 'ready' | 'partial' | 'wait'
-    let canPayNow = 0;
-    let missing = p.remaining;
+    const cashPart = cashAlloc.get(p.id) || 0;
+    const afterCash = r2(p.remaining - cashPart);
+    const availPot = runningBudget[p.sec] || 0;
+    const potPart = afterCash > 0 ? r2(Math.min(availPot, afterCash)) : 0;
+    if (potPart > 0) runningBudget[p.sec] = r2(availPot - potPart);
 
-    if (avail >= p.remaining) {
+    const canPayNow = r2(cashPart + potPart);
+    const missing = r2(Math.max(0, p.remaining - canPayNow));
+    let readiness = 'wait';
+    if (missing <= 0.005) {
       readiness = 'ready';
-      canPayNow = p.remaining;
-      missing = 0;
-      runningBudget[p.sec] = r2(avail - p.remaining);
       readyCount++;
       readyTotal = r2(readyTotal + p.remaining);
-    } else if (avail > 0) {
+    } else if (canPayNow > 0) {
       readiness = 'partial';
-      canPayNow = avail;
-      missing = r2(p.remaining - avail);
-      runningBudget[p.sec] = 0;
     }
 
-    return { ...p, readiness, canPayNow, missing };
+    const payWithTucacas = cashPart > 0;
+    return { ...p, readiness, canPayNow, missing, cashPart, payWithTucacas };
   });
 
-  const paid = (scheduledPayments || []).filter((p) => p.status === 'paid' || Number(p.paidAmount || 0) >= Number(p.totalAmount || 0));
+  const paid = (scheduledPayments || []).filter(
+    (p) => p.status === 'paid' || Number(p.paidAmount || 0) >= Number(p.totalAmount || 0)
+  );
 
-  return { items, paid, readyCount, readyTotal, totalPending, potFree, weeklyNeed };
+  return { items, paid, readyCount, readyTotal, totalPending, potFree, tucacasCashTotal, weeklyNeed };
 }
 
 export function nextInterest(todayStr) {

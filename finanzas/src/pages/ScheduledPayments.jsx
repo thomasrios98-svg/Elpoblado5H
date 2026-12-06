@@ -29,14 +29,16 @@ function ReadinessBadge({ item }) {
   if (item.readiness === 'ready') {
     return (
       <span className="badge income" style={{ whiteSpace: 'nowrap' }}>
-        🟢 Ya puedes pagarlo
+        {item.payWithTucacas ? '🟢 Pagar con Efectivo Tucacas' : '🟢 Ya puedes pagarlo'}
       </span>
     );
   }
   if (item.readiness === 'partial') {
     return (
       <span className="badge general" style={{ whiteSpace: 'nowrap' }}>
-        🟡 Puedes abonar {formatMoney(item.canPayNow)} · faltan {formatMoney(item.missing)}
+        {item.payWithTucacas
+          ? `🟡 Abonar ${formatMoney(item.canPayNow)} (Efectivo Tucacas) · faltan ${formatMoney(item.missing)}`
+          : `🟡 Puedes abonar ${formatMoney(item.canPayNow)} · faltan ${formatMoney(item.missing)}`}
       </span>
     );
   }
@@ -332,7 +334,7 @@ export default function ScheduledPayments() {
       <div className="grid cols-4">
         <StatCard label="Total pendiente" value={evalRes.totalPending} tone={evalRes.totalPending > 0 ? 'expense' : 'income'} />
         <StatCard label={`Listos hoy (${evalRes.readyCount})`} value={evalRes.readyTotal} tone="income" />
-        <StatCard label="Operación libre (sin colchón)" value={evalRes.potFree.ops} tone="neutral" />
+        <StatCard label="Efectivo Tucacas disponible" value={evalRes.tucacasCashTotal} tone="neutral" />
         <StatCard label="Mantenimiento disponible" value={evalRes.potFree.mant} tone="neutral" />
       </div>
 
