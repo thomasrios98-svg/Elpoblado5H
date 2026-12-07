@@ -123,7 +123,7 @@ export function DataProvider({ children }) {
         }
       ),
       onSnapshot(
-        query(collection(db, 'scheduledPayments'), orderBy('createdAt', 'desc')),
+        collection(db, 'scheduledPayments'),
         (snap) => {
           setScheduledPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
           setScheduledError(null);
