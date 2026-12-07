@@ -409,7 +409,7 @@ const SALIDA_COSTS = {
   kichi: { label: 'Kichi', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
   yamaha: { label: 'Yamaha', marino: 50, muelle: 10, gasolina: 25, litros: '50 L' },
   lukisea: { label: 'Luki Sea', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
-  bebada: { label: 'La Bebada', marino: 50, muelle: 10, gasolina: 20, litros: '40 L' },
+  bebada: { label: 'La Bebada', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
 };
 
 /**

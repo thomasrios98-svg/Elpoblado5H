@@ -32,7 +32,7 @@ const SALIDA_BOATS = [
   { id: 'kichi', label: 'Kichi (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
   { id: 'yamaha', label: 'Yamaha (40–50 L)', marino: 50, muelle: 10, gasolina: 25, litros: '50 L' },
   { id: 'lukisea', label: 'Luki Sea (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
-  { id: 'bebada', label: 'La Bebada · Diego (35–40 L)', marino: 50, muelle: 10, gasolina: 20, litros: '40 L' },
+  { id: 'bebada', label: 'La Bebada · Diego (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
 ];
 
 function ReadinessBadge({ item }) {
