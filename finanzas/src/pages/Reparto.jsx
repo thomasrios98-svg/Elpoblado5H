@@ -495,7 +495,7 @@ export default function Reparto() {
     [movements, scheduledPayments, today]
   );
   const bebadaTransferable = Math.max(0, Math.round((thirdPartyDue - bebadaReserve.totalReserve) * 100) / 100);
-  const pending = incomes.filter((i) => !i.mv.repartido).slice().reverse();
+  const pending = incomes.filter((i) => !i.mv.repartido && i.mv.method !== 'efectivo').slice().reverse();
   const needsRates = pending.some(
     (i) => i.mv.method === 'pago_movil' && !(i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number')
   );
@@ -903,7 +903,7 @@ export default function Reparto() {
                         <>
                           <td>
                             <span className="badge income">Entró</span> {row.i.mv.description}
-                            {!row.i.mv.repartido && <span className="badge general" style={{ marginLeft: 6 }}>Por repartir</span>}
+                            {!row.i.mv.repartido && row.i.mv.method !== 'efectivo' && <span className="badge general" style={{ marginLeft: 6 }}>Por repartir</span>}
                           </td>
                           <td>{Object.entries(row.i.asign).map(([k, v]) => `${REPARTO_ACCOUNT_LABELS[k]} ${formatMoney(v)}`).join(' · ')}</td>
                           <td>{formatMoney(row.i.mv.amount)}</td>
