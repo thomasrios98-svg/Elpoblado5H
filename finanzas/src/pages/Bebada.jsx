@@ -4,12 +4,12 @@ import { endOfWeek, format, startOfWeek, subWeeks } from 'date-fns';
 import { useData } from '../context/DataContext';
 import PeriodPicker from '../components/PeriodPicker';
 import StatCard from '../components/StatCard';
-import { availableYears, computeThirdPartySummary, filterMovements } from '../lib/calculations';
+import { availableYears, computeThirdPartyReserve, computeThirdPartySummary, filterMovements } from '../lib/calculations';
 import { LIQUIDACION_CATEGORY, METHOD_LABELS, PAYMENT_METHODS } from '../lib/constants';
 import { formatDate, formatMoney, todayISO } from '../lib/format';
 
 export default function Bebada() {
-  const { movements, transfers, addMovement, loading } = useData();
+  const { movements, transfers, scheduledPayments, addMovement, loading } = useData();
   const now = new Date();
   const [scopeMode, setScopeMode] = useState('all'); // 'all' | 'this_week' | 'last_week' | 'monthly' | 'annual'
   const [period, setPeriod] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
@@ -45,6 +45,22 @@ export default function Bebada() {
 
   const summary = useMemo(() => computeThirdPartySummary(filtered, 'bebada'), [filtered]);
   const allTime = useMemo(() => computeThirdPartySummary(movements, 'bebada'), [movements]);
+  const reserve = useMemo(
+    () => computeThirdPartyReserve(movements, scheduledPayments, 'bebada', todayISO()),
+    [movements, scheduledPayments]
+  );
+  const transferableAllTime = useMemo(
+    () => Math.max(0, Math.round((allTime.ownerDue - reserve.totalReserve) * 100) / 100),
+    [allTime.ownerDue, reserve.totalReserve]
+  );
+  const transferablePeriod = useMemo(
+    () => Math.max(0, Math.round((summary.ownerDue - reserve.totalReserve) * 100) / 100),
+    [summary.ownerDue, reserve.totalReserve]
+  );
+  const reserveShortfall = useMemo(
+    () => Math.max(0, Math.round((reserve.totalReserve - Math.max(0, allTime.ownerDue)) * 100) / 100),
+    [allTime.ownerDue, reserve.totalReserve]
+  );
 
   function buildWhatsAppText() {
     const periodTitle =
@@ -67,7 +83,22 @@ export default function Bebada() {
     if (summary.ownerPaid > 0) {
       lines.push(`• Pagos ya entregados: -${formatMoney(summary.ownerPaid)}`);
     }
-    lines.push(`• *Saldo por transferir a Diego: ${formatMoney(summary.ownerDue)}*`);
+    lines.push(`• Saldo en custodia de Diego: ${formatMoney(summary.ownerDue)}`);
+    if (reserve.totalReserve > 0) {
+      const parts = [];
+      if (reserve.upcomingCount > 0) {
+        parts.push(
+          `${reserve.upcomingCount} salida${reserve.upcomingCount === 1 ? '' : 's'} futura${reserve.upcomingCount === 1 ? '' : 's'} × ${formatMoney(reserve.costCfg.total)}`
+        );
+      }
+      if (reserve.pendingScheduledTotal > 0) {
+        parts.push(`gastos pendientes ${formatMoney(reserve.pendingScheduledTotal)}`);
+      }
+      lines.push(`• Reserva gastos operativos (${parts.join(' + ')}): -${formatMoney(reserve.totalReserve)}`);
+      lines.push(`• *Disponible para transferir hoy: ${formatMoney(transferablePeriod)}*`);
+    } else {
+      lines.push(`• *Saldo por transferir a Diego: ${formatMoney(summary.ownerDue)}*`);
+    }
 
     if (summary.expensesByCategory.length > 0) {
       lines.push('', '*Gastos por categoría:*');
@@ -189,9 +220,9 @@ export default function Bebada() {
         <StatCard label={`Tu comisión (${summary.commissionPct}% · Préstamo)`} value={summary.commission} tone="income" />
         <StatCard label="Gastos de la lancha" value={summary.boatExpenses} tone="expense" />
         <StatCard
-          label="Por pagar a Diego"
-          value={summary.ownerDue}
-          tone={summary.ownerDue > 0 ? 'expense' : 'income'}
+          label={reserve.totalReserve > 0 ? 'Transferir hoy a Diego' : 'Por pagar a Diego'}
+          value={reserve.totalReserve > 0 ? transferablePeriod : summary.ownerDue}
+          tone={(reserve.totalReserve > 0 ? transferablePeriod : summary.ownerDue) > 0 ? 'expense' : 'income'}
         />
       </div>
 
@@ -225,18 +256,63 @@ export default function Bebada() {
                 <td style={{ textAlign: 'right' }}>-{formatMoney(summary.ownerPaid)}</td>
               </tr>
               <tr>
-                <td style={{ fontWeight: 700, borderTop: '2px solid var(--border)' }}>Saldo por pagar a Diego</td>
+                <td style={{ fontWeight: 600, borderTop: '2px solid var(--border)' }}>
+                  {reserve.totalReserve > 0 ? 'Saldo en custodia de Diego' : 'Saldo por pagar a Diego'}
+                </td>
                 <td
                   style={{
                     textAlign: 'right',
                     fontWeight: 700,
                     borderTop: '2px solid var(--border)',
-                    color: summary.ownerDue > 0 ? 'var(--expense)' : 'var(--income)',
+                    color: reserve.totalReserve > 0 ? 'var(--text)' : summary.ownerDue > 0 ? 'var(--expense)' : 'var(--income)',
                   }}
                 >
                   {formatMoney(summary.ownerDue)}
                 </td>
               </tr>
+              {reserve.upcomingCount > 0 && (
+                <tr>
+                  <td>
+                    Reserva salidas futuras ({reserve.upcomingCount} salida{reserve.upcomingCount === 1 ? '' : 's'} × {formatMoney(reserve.costCfg.total)})
+                    <div className="text-muted" style={{ fontSize: 11, marginTop: 2 }}>
+                      {reserve.upcomingDates.map((d) => formatDate(d)).join(', ')} · {formatMoney(reserve.costCfg.marino)} marino + {formatMoney(reserve.costCfg.muelle)} muelle + {formatMoney(reserve.costCfg.gasolina)} gas.
+                    </div>
+                  </td>
+                  <td style={{ textAlign: 'right', color: 'var(--expense)', fontWeight: 600 }}>
+                    -{formatMoney(reserve.upcomingReserve)}
+                  </td>
+                </tr>
+              )}
+              {reserve.pendingScheduledTotal > 0 && (
+                <tr>
+                  <td>
+                    Gastos pendientes en Pagos (La Bebada)
+                    <div className="text-muted" style={{ fontSize: 11, marginTop: 2 }}>
+                      {reserve.pendingScheduled.map((p) => `${p.title} (${formatMoney(p.remaining)})`).join(' · ')}
+                    </div>
+                  </td>
+                  <td style={{ textAlign: 'right', color: 'var(--expense)', fontWeight: 600 }}>
+                    -{formatMoney(reserve.pendingScheduledTotal)}
+                  </td>
+                </tr>
+              )}
+              {reserve.totalReserve > 0 && (
+                <tr>
+                  <td style={{ fontWeight: 700, borderTop: '2px solid var(--border)' }}>
+                    Disponible real para transferir hoy
+                  </td>
+                  <td
+                    style={{
+                      textAlign: 'right',
+                      fontWeight: 700,
+                      borderTop: '2px solid var(--border)',
+                      color: transferablePeriod > 0 ? 'var(--expense)' : 'var(--income)',
+                    }}
+                  >
+                    {formatMoney(transferablePeriod)}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
           <div className="btn-row" style={{ marginTop: 12 }}>
@@ -247,9 +323,20 @@ export default function Bebada() {
               + Registrar salida o gasto
             </Link>
           </div>
+          {reserve.totalReserve > 0 && transferableAllTime <= 0 && allTime.ownerDue > 0 && (
+            <p className="text-muted" style={{ fontSize: 12, marginTop: 10, marginBottom: 0 }}>
+              Los <strong>{formatMoney(allTime.ownerDue)}</strong> en custodia quedan retenidos para cubrir los{' '}
+              <strong>{formatMoney(reserve.totalReserve)}</strong> de gastos operativos próximos
+              {reserveShortfall > 0
+                ? ` (faltan ${formatMoney(reserveShortfall)} que se cubrirán al cobrar el saldo restante)`
+                : ''}
+              . Así solo transfieres a Diego su ganancia neta al cerrar las salidas.
+            </p>
+          )}
           {scopeMode !== 'all' && allTime.ownerDue !== summary.ownerDue && (
             <p className="text-muted" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
-              Saldo acumulado histórico total por pagar a Diego: <strong>{formatMoney(allTime.ownerDue)}</strong>.
+              Saldo acumulado histórico en custodia: <strong>{formatMoney(allTime.ownerDue)}</strong>
+              {reserve.totalReserve > 0 ? ` · Transferir hoy: ${formatMoney(transferableAllTime)}` : ''}.
             </p>
           )}
         </div>
@@ -266,7 +353,7 @@ export default function Bebada() {
                 type="number"
                 min="0"
                 step="0.01"
-                placeholder={allTime.ownerDue > 0 ? allTime.ownerDue.toFixed(2) : '0.00'}
+                placeholder={transferableAllTime > 0 ? transferableAllTime.toFixed(2) : '0.00'}
                 value={payForm.amount}
                 onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))}
               />
@@ -303,13 +390,13 @@ export default function Bebada() {
             <button type="submit" className="btn" disabled={payBusy || !(Number(payForm.amount) > 0)}>
               {payBusy ? 'Guardando…' : 'Registrar pago a Diego'}
             </button>
-            {allTime.ownerDue > 0 && (
+            {transferableAllTime > 0 && (
               <button
                 type="button"
                 className="btn secondary small"
-                onClick={() => setPayForm((f) => ({ ...f, amount: allTime.ownerDue.toFixed(2) }))}
+                onClick={() => setPayForm((f) => ({ ...f, amount: transferableAllTime.toFixed(2) }))}
               >
-                Poner saldo completo ({formatMoney(allTime.ownerDue)})
+                Poner disponible ({formatMoney(transferableAllTime)})
               </button>
             )}
           </div>

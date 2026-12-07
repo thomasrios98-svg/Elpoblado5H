@@ -282,6 +282,135 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
   };
 }
 
+export const THIRD_PARTY_SALIDA_COSTS = {
+  bebada: { marino: 50, muelle: 10, gasolina: 15, total: 75 },
+};
+
+const SPANISH_MONTHS = {
+  ene: 1, enero: 1,
+  feb: 2, febrero: 2,
+  mar: 3, marzo: 3,
+  abr: 4, abril: 4,
+  may: 5, mayo: 5,
+  jun: 6, junio: 6,
+  jul: 7, julio: 7,
+  ago: 8, agosto: 8,
+  sep: 9, sept: 9, septiembre: 9,
+  oct: 10, octubre: 10,
+  nov: 11, noviembre: 11,
+  dic: 12, diciembre: 12,
+};
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function resolveYearForMonth(mvDate, month, explicitYear) {
+  if (explicitYear) return Number(explicitYear);
+  const mvYear = Number((mvDate || '').slice(0, 4)) || new Date().getFullYear();
+  const mvMonth = Number((mvDate || '').slice(5, 7)) || (new Date().getMonth() + 1);
+  return month < mvMonth ? mvYear + 1 : mvYear;
+}
+
+/**
+ * Extrae las fechas de salida (YYYY-MM-DD) mencionadas en la descripción/nota de un cobro de lancha.
+ * Soporta rangos ("4–5 ene 2027", "4 y 5 de enero", "10 al 12 dic"), fechas sueltas ("8 dic") e ISO ("2027-01-04").
+ */
+export function extractSalidaDatesFromMovement(mv) {
+  // Priorizamos la descripción para evitar capturar fechas de otros servicios (ej. Apto 3–6 ene en nota combinada).
+  const sources = [String(mv.description || ''), String(mv.note || '')];
+  const dates = new Set();
+
+  for (const text of sources) {
+    if (!text) continue;
+    const before = dates.size;
+
+    // 1) ISO YYYY-MM-DD
+    const isoRe = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
+    let m;
+    while ((m = isoRe.exec(text)) !== null) {
+      dates.add(`${m[1]}-${m[2]}-${m[3]}`);
+    }
+
+    // 2) Rango en el mismo mes: "4–5 ene 2027", "4-5 ene", "4 y 5 de enero 2027", "4 al 6 dic"
+    const rangeRe = /\b(\d{1,2})\s*(?:[-–—]|\by\b|\bal\b)\s*(\d{1,2})\s*(?:de\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sept?(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)(?:\s+(?:de\s+)?(20\d{2}))?\b/gi;
+    while ((m = rangeRe.exec(text)) !== null) {
+      const d1 = Number(m[1]);
+      const d2 = Number(m[2]);
+      const month = SPANISH_MONTHS[m[3].toLowerCase()];
+      if (!month || d1 < 1 || d1 > 31 || d2 < 1 || d2 > 31) continue;
+      const yr = resolveYearForMonth(mv.date, month, m[4]);
+      const start = Math.min(d1, d2);
+      const end = Math.min(Math.max(d1, d2), start + 14);
+      for (let d = start; d <= end; d++) {
+        dates.add(`${yr}-${pad2(month)}-${pad2(d)}`);
+      }
+    }
+
+    // 3) Fecha suelta: "8 dic", "4 de enero 2027" (solo si no cayó ya en un rango del mismo texto)
+    if (dates.size === before) {
+      const singleRe = /\b(\d{1,2})\s*(?:de\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sept?(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)(?:\s+(?:de\s+)?(20\d{2}))?\b/gi;
+      while ((m = singleRe.exec(text)) !== null) {
+        const d = Number(m[1]);
+        const month = SPANISH_MONTHS[m[2].toLowerCase()];
+        if (!month || d < 1 || d > 31) continue;
+        const yr = resolveYearForMonth(mv.date, month, m[3]);
+        dates.add(`${yr}-${pad2(month)}-${pad2(d)}`);
+      }
+    }
+
+    // Si ya extrajimos fechas de la descripción, no mezclamos fechas de otros servicios en la nota.
+    if (dates.size > 0) break;
+  }
+
+  return [...dates].sort();
+}
+
+/**
+ * Calcula la reserva de gastos operativos futuros para una lancha de terceros (ej. La Bebada):
+ *  - Salidas futuras detectadas en los cobros (fechas > hoy, deduplicadas por fecha para que Anticipo + Saldo no dupliquen) × $75/salida
+ *  - Más cualquier gasto pendiente ya cargado en `scheduledPayments` para esa lancha (marino, muelle, gasolina, mantenimiento).
+ */
+export function computeThirdPartyReserve(movements, scheduledPayments = [], unitId = 'bebada', today = null) {
+  const todayStr = today || new Date().toISOString().slice(0, 10);
+  const costCfg = THIRD_PARTY_SALIDA_COSTS[unitId] || { marino: 50, muelle: 10, gasolina: 15, total: 75 };
+  const futureDates = new Set();
+
+  for (const mv of movements || []) {
+    if (mv.type !== 'income' || mv.unit !== unitId) continue;
+    const dates = extractSalidaDatesFromMovement(mv);
+    for (const d of dates) {
+      if (d > todayStr) futureDates.add(d);
+    }
+  }
+
+  const upcomingDates = [...futureDates].sort();
+  const upcomingCount = upcomingDates.length;
+  const upcomingReserve = r2(upcomingCount * costCfg.total);
+
+  const pendingScheduled = (scheduledPayments || [])
+    .filter((p) => p.unit === unitId && p.status !== 'paid')
+    .map((p) => {
+      const remaining = r2(Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)));
+      return { ...p, remaining };
+    })
+    .filter((p) => p.remaining > 0);
+
+  const pendingScheduledTotal = r2(pendingScheduled.reduce((s, p) => s + p.remaining, 0));
+  const totalReserve = r2(upcomingReserve + pendingScheduledTotal);
+
+  return {
+    unitId,
+    costCfg,
+    upcomingDates,
+    upcomingCount,
+    upcomingReserve,
+    pendingScheduled,
+    pendingScheduledTotal,
+    totalReserve,
+  };
+}
+
 export function availableYears(movements, transfers = []) {
   const years = new Set();
   for (const mv of movements) if (mv.date) years.add(Number(mv.date.slice(0, 4)));

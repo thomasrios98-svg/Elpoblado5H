@@ -11,6 +11,7 @@ import {
   METHOD_LABELS,
 } from '../lib/constants';
 import { formatMoney, formatDate, todayISO } from '../lib/format';
+import { computeThirdPartyReserve } from '../lib/calculations';
 import { fetchBcvEurRate } from '../lib/exchangeRate';
 import {
   allocate,
@@ -489,6 +490,11 @@ export default function Reparto() {
     () => computeReparto(movements, repartoMovs),
     [movements, repartoMovs]
   );
+  const bebadaReserve = useMemo(
+    () => computeThirdPartyReserve(movements, scheduledPayments, 'bebada', today),
+    [movements, scheduledPayments, today]
+  );
+  const bebadaTransferable = Math.max(0, Math.round((thirdPartyDue - bebadaReserve.totalReserve) * 100) / 100);
   const pending = incomes.filter((i) => !i.mv.repartido).slice().reverse();
   const needsRates = pending.some(
     (i) => i.mv.method === 'pago_movil' && !(i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number')
@@ -745,9 +751,18 @@ export default function Reparto() {
             </div>
           )}
           {thirdPartyDue > 0 && (
-            <div className="rep-note warn">
-              Apartado para <strong>Diego · La Bebada</strong>: <strong>{formatMoney(thirdPartyDue)}</strong> (fuera de tus 4 potes).{' '}
-              <Link to="/bebada">Ver detalle y liquidar →</Link>
+            <div className={bebadaTransferable > 0 ? 'rep-note warn' : 'rep-note ok'}>
+              En custodia para <strong>Diego · La Bebada</strong>: <strong>{formatMoney(thirdPartyDue)}</strong> (fuera de tus 4 potes)
+              {bebadaReserve.totalReserve > 0 ? (
+                <>
+                  {' '}· Reservado para gastos operativos ({bebadaReserve.upcomingCount > 0 ? `${bebadaReserve.upcomingCount} salida${bebadaReserve.upcomingCount === 1 ? '' : 's'} futura${bebadaReserve.upcomingCount === 1 ? '' : 's'}` : 'gastos pendientes'}:{' '}
+                  <strong>{formatMoney(bebadaReserve.totalReserve)}</strong>) →{' '}
+                  <strong>Transferir hoy a Diego: {formatMoney(bebadaTransferable)}</strong>.{' '}
+                </>
+              ) : (
+                '. '
+              )}
+              <Link to="/bebada">Ver detalle →</Link>
             </div>
           )}
           {thirdPartyDue < 0 && (
