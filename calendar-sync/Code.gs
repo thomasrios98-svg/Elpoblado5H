@@ -409,6 +409,7 @@ const SALIDA_COSTS = {
   kichi: { label: 'Kichi', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
   yamaha: { label: 'Yamaha', marino: 50, muelle: 10, gasolina: 25, litros: '50 L' },
   lukisea: { label: 'Luki Sea', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
+  bebada: { label: 'La Bebada', marino: 50, muelle: 10, gasolina: 20, litros: '40 L' },
 };
 
 /**
@@ -435,6 +436,7 @@ function syncSalidasToFinanzas_(blueEvents, tz, now) {
     if (/kichi/i.test(raw)) boats.push('kichi');
     if (/yamaha|sx\s*230/i.test(raw)) boats.push('yamaha');
     if (/luki\s*sea/i.test(raw)) boats.push('lukisea');
+    if (/bebada/i.test(raw)) boats.push('bebada');
     if (boats.length === 0) return;
 
     const isAllDay = ev.isAllDayEvent();

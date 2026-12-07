@@ -240,6 +240,30 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
   const ownerNet = r2(ownerShare - boatExpenses);
   const ownerDue = r2(ownerNet - ownerPaid);
 
+  const tripCount = incomes.length;
+  const perSalida = {
+    tripCount,
+    avgGross: tripCount > 0 ? r2(grossIncome / tripCount) : 0,
+    avgExpense: tripCount > 0 ? r2(boatExpenses / tripCount) : 0,
+    avgOwnerNet: tripCount > 0 ? r2(ownerNet / tripCount) : 0,
+    expensePct: grossIncome > 0 ? r2((boatExpenses / grossIncome) * 100) : 0,
+    ownerMarginPct: grossIncome > 0 ? r2((ownerNet / grossIncome) * 100) : 0,
+  };
+
+  const catMap = new Map();
+  for (const e of expenses) {
+    const key = e.category || 'Otros';
+    catMap.set(key, r2((catMap.get(key) || 0) + Number(e.amount || 0)));
+  }
+  const expensesByCategory = [...catMap.entries()]
+    .map(([category, amount]) => ({
+      category,
+      amount,
+      pctOfExpenses: boatExpenses > 0 ? r2((amount / boatExpenses) * 100) : 0,
+      pctOfGross: grossIncome > 0 ? r2((amount / grossIncome) * 100) : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
   return {
     commissionPct,
     grossIncome,
@@ -253,6 +277,8 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
     expenses,
     payouts,
     byMethod,
+    perSalida,
+    expensesByCategory,
   };
 }
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { endOfWeek, format, startOfWeek, subWeeks } from 'date-fns';
 import { useData } from '../context/DataContext';
 import PeriodPicker from '../components/PeriodPicker';
 import StatCard from '../components/StatCard';
@@ -10,9 +11,16 @@ import { formatDate, formatMoney, todayISO } from '../lib/format';
 export default function Bebada() {
   const { movements, transfers, addMovement, loading } = useData();
   const now = new Date();
-  const [scopeMode, setScopeMode] = useState('all'); // 'all' | 'monthly' | 'annual'
+  const [scopeMode, setScopeMode] = useState('all'); // 'all' | 'this_week' | 'last_week' | 'monthly' | 'annual'
   const [period, setPeriod] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
   const [copied, setCopied] = useState(false);
+
+  const weekRange = useMemo(() => {
+    const base = scopeMode === 'last_week' ? subWeeks(new Date(), 1) : new Date();
+    const from = format(startOfWeek(base, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    const to = format(endOfWeek(base, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    return { from, to };
+  }, [scopeMode]);
 
   // Formulario rápido para registrar una liquidación / pago entregado a Diego
   const [payForm, setPayForm] = useState({
@@ -28,9 +36,12 @@ export default function Bebada() {
 
   const filtered = useMemo(() => {
     if (scopeMode === 'all') return movements;
+    if (scopeMode === 'this_week' || scopeMode === 'last_week') {
+      return movements.filter((m) => (m.date || '') >= weekRange.from && (m.date || '') <= weekRange.to);
+    }
     const f = scopeMode === 'monthly' ? period : { year: period.year };
     return filterMovements(movements, f);
-  }, [movements, scopeMode, period]);
+  }, [movements, scopeMode, period, weekRange]);
 
   const summary = useMemo(() => computeThirdPartySummary(filtered, 'bebada'), [filtered]);
   const allTime = useMemo(() => computeThirdPartySummary(movements, 'bebada'), [movements]);
@@ -39,9 +50,11 @@ export default function Bebada() {
     const periodTitle =
       scopeMode === 'all'
         ? 'Acumulado total'
-        : scopeMode === 'monthly'
-          ? `${String(period.month).padStart(2, '0')}/${period.year}`
-          : `Año ${period.year}`;
+        : scopeMode === 'this_week' || scopeMode === 'last_week'
+          ? `Semana ${formatDate(weekRange.from)} al ${formatDate(weekRange.to)}`
+          : scopeMode === 'monthly'
+            ? `${String(period.month).padStart(2, '0')}/${period.year}`
+            : `Año ${period.year}`;
     const lines = [
       `*Resumen La Bebada — ${periodTitle}*`,
       '',
@@ -56,6 +69,13 @@ export default function Bebada() {
     }
     lines.push(`• *Saldo por transferir a Diego: ${formatMoney(summary.ownerDue)}*`);
 
+    if (summary.expensesByCategory.length > 0) {
+      lines.push('', '*Gastos por categoría:*');
+      for (const c of summary.expensesByCategory) {
+        const pctStr = summary.grossIncome > 0 ? ` (${c.pctOfGross.toFixed(1)}% de facturación)` : '';
+        lines.push(`- ${c.category}: -${formatMoney(c.amount)}${pctStr}`);
+      }
+    }
     if (summary.byMethod.length > 0) {
       lines.push('', '*Por método de pago:*');
       for (const m of summary.byMethod) {
@@ -138,13 +158,27 @@ export default function Bebada() {
             </button>
             <button
               type="button"
-              className={'btn small' + (scopeMode !== 'all' ? '' : ' secondary')}
+              className={'btn small' + (scopeMode === 'this_week' ? '' : ' secondary')}
+              onClick={() => setScopeMode('this_week')}
+            >
+              Esta semana
+            </button>
+            <button
+              type="button"
+              className={'btn small' + (scopeMode === 'last_week' ? '' : ' secondary')}
+              onClick={() => setScopeMode('last_week')}
+            >
+              Sem. pasada
+            </button>
+            <button
+              type="button"
+              className={'btn small' + (scopeMode === 'monthly' || scopeMode === 'annual' ? '' : ' secondary')}
               onClick={() => setScopeMode('monthly')}
             >
-              Por periodo
+              Mes / Año
             </button>
           </div>
-          {scopeMode !== 'all' && (
+          {(scopeMode === 'monthly' || scopeMode === 'annual') && (
             <PeriodPicker mode={scopeMode} onModeChange={setScopeMode} value={period} onChange={setPeriod} years={years} />
           )}
         </div>
@@ -285,6 +319,76 @@ export default function Bebada() {
             </p>
           )}
         </form>
+      </div>
+
+      <div className="grid cols-2" style={{ marginTop: 16 }}>
+        <div className="card">
+          <div className="section-title">Rendimiento por salida</div>
+          <table>
+            <tbody>
+              <tr>
+                <td>Salidas registradas</td>
+                <td style={{ textAlign: 'right', fontWeight: 600 }}>{summary.perSalida.tripCount}</td>
+              </tr>
+              <tr>
+                <td>Ingreso promedio por salida</td>
+                <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(summary.perSalida.avgGross)}</td>
+              </tr>
+              <tr>
+                <td>Gasto promedio por salida</td>
+                <td style={{ textAlign: 'right', color: 'var(--expense)', fontWeight: 600 }}>
+                  -{formatMoney(summary.perSalida.avgExpense)}
+                </td>
+              </tr>
+              <tr>
+                <td>Ganancia neta Diego por salida</td>
+                <td style={{ textAlign: 'right', color: 'var(--income)', fontWeight: 600 }}>
+                  {formatMoney(summary.perSalida.avgOwnerNet)}
+                </td>
+              </tr>
+              <tr>
+                <td>% de gastos sobre facturación</td>
+                <td style={{ textAlign: 'right', fontWeight: 600 }}>{summary.perSalida.expensePct.toFixed(1)}%</td>
+              </tr>
+              <tr>
+                <td>Margen neto de Diego</td>
+                <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--income)' }}>
+                  {summary.perSalida.ownerMarginPct.toFixed(1)}%
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="card">
+          <div className="section-title">Gastos de la lancha por categoría</div>
+          {summary.expensesByCategory.length === 0 ? (
+            <div className="empty-state">Sin gastos registrados en este periodo.</div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Categoría</th>
+                    <th style={{ textAlign: 'right' }}>Monto</th>
+                    <th style={{ textAlign: 'right' }}>% gastos</th>
+                    <th style={{ textAlign: 'right' }}>% fact.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.expensesByCategory.map((c) => (
+                    <tr key={c.category}>
+                      <td style={{ fontWeight: 600 }}>{c.category}</td>
+                      <td style={{ textAlign: 'right', color: 'var(--expense)', fontWeight: 600 }}>-{formatMoney(c.amount)}</td>
+                      <td style={{ textAlign: 'right' }}>{c.pctOfExpenses.toFixed(1)}%</td>
+                      <td style={{ textAlign: 'right' }}>{summary.grossIncome > 0 ? `${c.pctOfGross.toFixed(1)}%` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
