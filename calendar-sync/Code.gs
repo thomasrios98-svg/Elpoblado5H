@@ -40,7 +40,7 @@ const CONFIG = {
 
   // Sincronización automática de gastos de salida (marino, muelle, gasolina) → Finanzas (Firestore)
   FIREBASE_PROJECT_ID: 'elpoblado5h-finanzaz',
-  SALIDA_AUTO_START: '2026-12-07',
+  SALIDA_AUTO_START: '2026-12-08',
   PERSONAL_OUTING_REGEX: /\b(thomas|papi|nelson)\b/i,
 };
 
@@ -101,6 +101,19 @@ function vistaPrevia() {
  */
 function syncAzulANaranja() {
   runSync_(false);
+}
+
+/**
+ * Ejecuta esto UNA SOLA VEZ para autorizar el permiso de conexión con Finanzas (UrlFetchApp).
+ */
+function autorizarFinanzas() {
+  const url =
+    'https://firestore.googleapis.com/v1/projects/' +
+    CONFIG.FIREBASE_PROJECT_ID +
+    '/databases/(default)/documents/scheduledPayments?pageSize=1';
+  const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  Logger.log('✅ Conexión a Finanzas autorizada. HTTP ' + res.getResponseCode());
+  syncAzulANaranja();
 }
 
 /**
