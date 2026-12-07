@@ -582,11 +582,16 @@ const PRIORITY_RANK = { alta: 0, media: 1, baja: 2 };
  * 0 = No prioritario para efectivo de Tucacas
  */
 function tucacasCashTier(p) {
-  const txt = `${p.title || ''} ${p.note || ''}`;
-  if (p.salidaKind === 'marino' || p.salidaKind === 'muelle' || /marinos?\b|toques?\s+de\s+muelle/i.test(txt)) {
+  const title = String(p.title || '');
+  const txt = `${title} ${p.note || ''}`;
+  if (
+    p.salidaKind === 'marino' ||
+    p.salidaKind === 'muelle' ||
+    (!/aguinaldo/i.test(title) && /marinos?\b|toques?\s+de\s+muelle/i.test(title))
+  ) {
     return 1;
   }
-  if (p.category === 'Marina/Muelle' || (/richard/i.test(txt) && /mensualidad/i.test(txt))) {
+  if (p.category === 'Marina/Muelle' || (/richard/i.test(txt) && /mensualidad/i.test(txt)) || /aguinaldo/i.test(title)) {
     return 2;
   }
   return 0;
