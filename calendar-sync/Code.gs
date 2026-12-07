@@ -441,28 +441,93 @@ function syncSalidasToFinanzas_(blueEvents, tz, now) {
 
     const isAllDay = ev.isAllDayEvent();
     const start = isAllDay ? ev.getAllDayStartDate() : ev.getStartTime();
-    const dateStr = formatDateYmd_(start, tz);
-    if (dateStr < CONFIG.SALIDA_AUTO_START || dateStr > todayStr) return;
+    const end = isAllDay ? ev.getAllDayEndDate() : ev.getEndTime();
+    const dayStrings = getEventDayStrings_(start, end, isAllDay, tz);
 
-    boats.forEach(function (unit) {
-      const key = dateStr + '|' + unit;
-      if (processed[key]) return;
-      const cfg = SALIDA_COSTS[unit];
-      if (!cfg) return;
+    dayStrings.forEach(function (dateStr) {
+      if (dateStr < CONFIG.SALIDA_AUTO_START || dateStr > todayStr) return;
 
-      incrementScheduledSalida_(unit, 'marino', 'Marinos pendientes — ' + cfg.label, 'Personal', cfg.marino, 'Salida ' + dateStr + ' × $' + cfg.marino);
-      incrementScheduledSalida_(unit, 'muelle', 'Toques de muelle pendientes — ' + cfg.label, 'Marina/Muelle', cfg.muelle, 'Toque ' + dateStr + ' × $' + cfg.muelle);
-      incrementScheduledSalida_(unit, 'gasolina', 'Gasolina por reponer — ' + cfg.label, 'Gasolina', cfg.gasolina, 'Salida ' + dateStr + ' (~' + cfg.litros + ' · $' + cfg.gasolina + ')');
+      boats.forEach(function (unit) {
+        const key = dateStr + '|' + unit;
+        if (processed[key]) return;
+        const cfg = SALIDA_COSTS[unit];
+        if (!cfg) return;
 
-      processed[key] = true;
-      changed = true;
-      Logger.log('⛵ Gastos de salida sumados a Pagos: ' + key);
+        incrementScheduledSalida_(unit, 'marino', 'Marinos pendientes — ' + cfg.label, 'Personal', cfg.marino, 'Salida ' + dateStr + ' × $' + cfg.marino);
+        incrementScheduledSalida_(unit, 'muelle', 'Toques de muelle pendientes — ' + cfg.label, 'Marina/Muelle', cfg.muelle, 'Toque ' + dateStr + ' × $' + cfg.muelle);
+        incrementScheduledSalida_(unit, 'gasolina', 'Gasolina por reponer — ' + cfg.label, 'Gasolina', cfg.gasolina, 'Salida ' + dateStr + ' (~' + cfg.litros + ' · $' + cfg.gasolina + ')');
+
+        processed[key] = true;
+        changed = true;
+        Logger.log('⛵ Gastos de salida sumados a Pagos: ' + key);
+      });
     });
   });
 
   if (changed) {
     props.setProperty('FINANZAS_PROCESSED_SALIDAS', JSON.stringify(processed));
   }
+}
+
+/**
+ * Devuelve la lista de fechas YYYY-MM-DD que cubre un evento (soporta salidas de 1 o varios días).
+ */
+function getEventDayStrings_(start, end, isAllDay, tz) {
+  const startYmd = formatDateYmd_(start, tz);
+  const effectiveEnd = new Date(end.getTime() - (isAllDay ? 1000 : 1));
+  const endYmd = formatDateYmd_(effectiveEnd, tz);
+  if (!endYmd || endYmd < startYmd) return [startYmd];
+
+  const days = [];
+  const p = startYmd.split('-').map(Number);
+  const cur = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+  for (let i = 0; i < 31; i++) {
+    const ymd = Utilities.formatDate(cur, 'UTC', 'yyyy-MM-dd');
+    days.push(ymd);
+    if (ymd >= endYmd) break;
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return days;
+}
+
+/**
+ * Limpieza puntual: elimina el evento duplicado genérico "Reserva Apto 5H" del 3–6 ene 2027
+ * SOLO si existe también "Apto 5H - Riccardo Santilli" en esas mismas fechas, y re-sincroniza Naranja.
+ */
+function limpiarDuplicadoAptoEne2027() {
+  const blueCal = CalendarApp.getDefaultCalendar();
+  const tz = blueCal.getTimeZone() || 'America/Caracas';
+  const from = new Date('2027-01-03T00:00:00-04:00');
+  const to = new Date('2027-01-07T00:00:00-04:00');
+  const events = blueCal.getEvents(from, to);
+
+  let keep = null;
+  let dup = null;
+  events.forEach(function (ev) {
+    const t = (ev.getTitle() || '').trim();
+    const s = formatDateYmd_(ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime(), tz);
+    const e = formatDateYmd_(ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), tz);
+    if (s === '2027-01-03' && e === '2027-01-06') {
+      if (/santilli/i.test(t)) keep = ev;
+      else if (/^reserva\s+apto\s*5h$/i.test(t)) dup = ev;
+    }
+  });
+
+  if (!keep || !dup) {
+    Logger.log('ℹ No se encontró el par duplicado esperado. keep=' + Boolean(keep) + ', dup=' + Boolean(dup));
+    return;
+  }
+
+  const keepDesc = (keep.getDescription() || '').trim();
+  const dupDesc = (dup.getDescription() || '').trim();
+  if (!keepDesc && dupDesc) {
+    keep.setDescription(dupDesc);
+    Logger.log('📋 Descripción preservada en: ' + keep.getTitle());
+  }
+
+  dup.deleteEvent();
+  Logger.log('🗑 Eliminado duplicado en Azul: "' + dup.getTitle() + '" (3–6 ene 2027). Conservado: "' + keep.getTitle() + '".');
+  syncAzulANaranja();
 }
 
 function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNote) {
