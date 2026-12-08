@@ -443,7 +443,12 @@ function syncSalidasToFinanzas_(blueEvents, tz, now) {
   let changed = false;
   blueEvents.forEach(function (ev) {
     const raw = (ev.getTitle() || '').trim();
-    if (!raw || CONFIG.EXCLUDE_REGEX.test(raw) || CONFIG.PERSONAL_OUTING_REGEX.test(raw)) return;
+    if (
+      !raw ||
+      CONFIG.EXCLUDE_REGEX.test(raw) ||
+      CONFIG.PERSONAL_OUTING_REGEX.test(raw) ||
+      !/salida|reserva|paseo|tour/i.test(raw)
+    ) return;
 
     const boats = [];
     if (/kichi/i.test(raw)) boats.push('kichi');
@@ -586,6 +591,7 @@ function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNo
     monthly: { booleanValue: false },
     salidaKind: { stringValue: kind },
     note: { stringValue: nextNote },
+    createdAt: { timestampValue: nowIso },
     updatedAt: { timestampValue: nowIso },
   };
   if (isFresh) {
