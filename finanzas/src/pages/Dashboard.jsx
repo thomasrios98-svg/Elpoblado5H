@@ -18,18 +18,18 @@ import StatCard from '../components/StatCard';
 import {
   filterMovements,
   totals,
-  computeBalances,
   computeProfitability,
   groupByMonth,
   availableYears,
 } from '../lib/calculations';
+import { computeReparto, sectionTotal } from '../lib/reparto';
 import { formatMoney, monthLabel } from '../lib/format';
 import { UNITS } from '../lib/constants';
 
 const UNIT_COLORS = { apto5h: '#1e3a5f', kichi: '#2f7d5f', yamaha: '#b5791b', lukisea: '#6d4fc2', bebada: '#0e7c86' };
 
 export default function Dashboard() {
-  const { movements, transfers, loading } = useData();
+  const { movements, transfers, repartoMovs, loading } = useData();
   const now = new Date();
   const [mode, setMode] = useState('monthly');
   const [period, setPeriod] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
@@ -42,7 +42,15 @@ export default function Dashboard() {
   }, [movements, period, mode]);
 
   const { income, expense, profit } = totals(filtered);
-  const { global: availableMoney } = useMemo(() => computeBalances(movements, transfers), [movements, transfers]);
+  const availableMoney = useMemo(() => {
+    const { balances } = computeReparto(movements, repartoMovs);
+    const sum =
+      sectionTotal(balances, 'pre') +
+      sectionTotal(balances, 'mant') +
+      sectionTotal(balances, 'sal') +
+      sectionTotal(balances, 'ops');
+    return Math.round(sum * 100) / 100;
+  }, [movements, repartoMovs]);
   const profitability = useMemo(() => computeProfitability(filtered), [filtered]);
 
   const trend = useMemo(() => groupByMonth(movements).slice(-12), [movements]);
