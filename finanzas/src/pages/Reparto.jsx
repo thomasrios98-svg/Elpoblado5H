@@ -188,12 +188,13 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
 }
 
 /** Un cobro por repartir. Los de Bs sin tasa Binance la piden aquí, al repartir. */
-function PendingItem({ item, rates, onDone }) {
+function PendingItem({ item, rates, autoSpentBs, onDone }) {
   const { mv } = item;
   const needsRate = mv.method === 'pago_movil' && !(mv.reparto && typeof mv.reparto.usdtNet === 'number');
   const [bcv, setBcv] = useState(() => (mv.reparto?.bcv ? String(mv.reparto.bcv) : ''));
   const [binance, setBinance] = useState('');
   const [keepBs, setKeepBs] = useState(() => (mv.reparto?.keepBs ? String(mv.reparto.keepBs) : ''));
+  const [keepBsEdited, setKeepBsEdited] = useState(() => Boolean(mv.reparto?.keepBs));
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -202,6 +203,11 @@ function PendingItem({ item, rates, onDone }) {
   useEffect(() => {
     if (needsRate && !binance && rates.paralelo) setBinance(binanceBuyRate(rates.paralelo).toFixed(2));
   }, [needsRate, binance, rates.paralelo]);
+  useEffect(() => {
+    if (needsRate && !keepBsEdited && autoSpentBs?.usd > 0 && Number(bcv) > 0) {
+      setKeepBs(r2(autoSpentBs.usd * Number(bcv)).toFixed(2));
+    }
+  }, [needsRate, keepBsEdited, autoSpentBs?.usd, bcv]);
 
   // Bs recibidos = monto en Bs guardado si existe, o USD registrado × tasa BCV.
   const totalBs = mv.reparto?.bs || Number(mv.amount) * Number(bcv);
@@ -267,7 +273,22 @@ function PendingItem({ item, rates, onDone }) {
           </div>
           <div className="field">
             <label>Bs usados o que dejo en cuenta (Bs)</label>
-            <input type="number" min="0" step="0.01" value={keepBs} onChange={(e) => setKeepBs(e.target.value)} placeholder="0" />
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={keepBs}
+              onChange={(e) => {
+                setKeepBsEdited(true);
+                setKeepBs(e.target.value);
+              }}
+              placeholder="0"
+            />
+            {autoSpentBs?.usd > 0 && (
+              <span className="rep-hint">
+                Auto-descontado: {formatMoney(autoSpentBs.usd)} ({autoSpentBs.count} gasto{autoSpentBs.count === 1 ? '' : 's'} en Bs ya hechos)
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -303,7 +324,7 @@ function PendingItem({ item, rates, onDone }) {
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /** Varios cobros pendientes del mismo método (ej. combo Apto 5H + Kichi) agrupados en una sola transacción. */
-function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
+function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit }) {
   // Orden cronológico para usar el estado inicial (`*Antes`) del primer cobro del grupo.
   const ordered = items.slice().reverse();
   const first = ordered[0];
@@ -318,6 +339,7 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
   });
   const [binance, setBinance] = useState('');
   const [keepBs, setKeepBs] = useState('');
+  const [keepBsEdited, setKeepBsEdited] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -326,6 +348,11 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
   useEffect(() => {
     if (needsRate && !binance && rates.paralelo) setBinance(binanceBuyRate(rates.paralelo).toFixed(2));
   }, [needsRate, binance, rates.paralelo]);
+  useEffect(() => {
+    if (needsRate && !keepBsEdited && autoSpentBs?.usd > 0 && Number(bcv) > 0) {
+      setKeepBs(r2(autoSpentBs.usd * Number(bcv)).toFixed(2));
+    }
+  }, [needsRate, keepBsEdited, autoSpentBs?.usd, bcv]);
 
   const totalBs = ordered.reduce((s, i) => s + (i.mv.reparto?.bs || Number(i.mv.amount || 0) * Number(bcv || 0)), 0);
   const conv = needsRate ? bsConversion({ bs: totalBs, bcv: Number(bcv), binance: Number(binance), keepBs }) : null;
@@ -422,7 +449,22 @@ function PendingGroup({ items, method, rates, onDoneGroup, onSplit }) {
           </div>
           <div className="field">
             <label>Bs usados o que dejo en cuenta (Bs)</label>
-            <input type="number" min="0" step="0.01" value={keepBs} onChange={(e) => setKeepBs(e.target.value)} placeholder="0" />
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={keepBs}
+              onChange={(e) => {
+                setKeepBsEdited(true);
+                setKeepBs(e.target.value);
+              }}
+              placeholder="0"
+            />
+            {autoSpentBs?.usd > 0 && (
+              <span className="rep-hint">
+                Auto-descontado: {formatMoney(autoSpentBs.usd)} ({autoSpentBs.count} gasto{autoSpentBs.count === 1 ? '' : 's'} en Bs ya hechos)
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -610,6 +652,20 @@ export default function Reparto() {
     setDoneMsg(`Repartidos juntos (${items.length} cobros).`);
   }
 
+  const pendingBsExpenses = useMemo(() => {
+    const pendingBs = pending.filter((i) => i.mv.method === 'pago_movil');
+    if (pendingBs.length === 0) return { usd: 0, count: 0 };
+    const earliestDate = pendingBs.reduce((min, i) => ((i.mv.date || '') < min ? i.mv.date : min), pendingBs[0].mv.date || '');
+    const bsExps = movements.filter(
+      (m) =>
+        m.type === 'expense' &&
+        m.method === 'pago_movil' &&
+        m.category !== 'Diferencia cambiaria' &&
+        (m.date || '') >= earliestDate
+    );
+    return { usd: r2(bsExps.reduce((s, m) => s + Number(m.amount || 0), 0)), count: bsExps.length };
+  }, [pending, movements]);
+
   // Agrupa cobros pendientes propios del mismo método (ej. combo Apto 5H + Kichi en Pago Móvil)
   // para repartirlos en una sola transacción.
   const pendingDisplay = useMemo(() => {
@@ -696,11 +752,18 @@ export default function Reparto() {
                   items={entry.items}
                   method={entry.method}
                   rates={rates}
+                  autoSpentBs={entry.method === 'pago_movil' ? pendingBsExpenses : null}
                   onDoneGroup={markGroupDone}
                   onSplit={() => setSplitMethods((s) => ({ ...s, [entry.method]: true }))}
                 />
               ) : (
-                <PendingItem key={entry.key} item={entry.item} rates={rates} onDone={markDone} />
+                <PendingItem
+                  key={entry.key}
+                  item={entry.item}
+                  rates={rates}
+                  autoSpentBs={entry.item.mv.method === 'pago_movil' ? pendingBsExpenses : null}
+                  onDone={markDone}
+                />
               )
             )
           )}
