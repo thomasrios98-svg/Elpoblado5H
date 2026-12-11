@@ -663,8 +663,15 @@ export default function Reparto() {
         m.category !== 'Diferencia cambiaria' &&
         (m.date || '') >= earliestDate
     );
-    return { usd: r2(bsExps.reduce((s, m) => s + Number(m.amount || 0), 0)), count: bsExps.length };
-  }, [pending, movements]);
+    const bsOuts = repartoMovs.filter(
+      (t) => t.de === 'banesco' && (t.fecha || '') >= earliestDate
+    );
+    const usd = r2(
+      bsExps.reduce((s, m) => s + Number(m.amount || 0), 0) +
+        bsOuts.reduce((s, t) => s + Number(t.monto || 0), 0)
+    );
+    return { usd, count: bsExps.length + bsOuts.length };
+  }, [pending, movements, repartoMovs]);
 
   // Agrupa cobros pendientes propios del mismo método (ej. combo Apto 5H + Kichi en Pago Móvil)
   // para repartirlos en una sola transacción.
