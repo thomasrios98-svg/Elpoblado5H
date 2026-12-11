@@ -81,7 +81,7 @@ function aptTotal(ci,co){
 
 // ── BOATS ────────────────────────────────────────────────────────────────────
 // Fechas especiales de lanchas: [inicio, fin, {kichi, yamaha, wifi, l}]
-const BOAT_SPECIAL=[["2026-12-24","2026-12-30",{kichi:250,yamaha:350,wifi:25,l:"Navidad"}]];
+const BOAT_SPECIAL=[["2026-12-24","2027-01-01",{kichi:250,yamaha:350,wifi:25,l:"Navidad"}]];
 const boatSpecial=(d)=>d&&BOAT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
 const BOATS={
   kichi:{id:"kichi",name:"KICHI",subtitle:"Lancha Clásica",capacity:7,img:IK,
