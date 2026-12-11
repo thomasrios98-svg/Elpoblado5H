@@ -115,13 +115,16 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
             {repayItems.map((r) => `${SEC_LABEL[r.debtor]} → ${SEC_LABEL[r.creditor]} ${formatMoney(r.amount)}`).join(' · ')}.
           </li>
         )}
-        <li>
-          Pasa la parte del préstamo y la del salario:
-          <div className="rep-moves">
-            <Move acc="bofa6614" amount={asign.bofa6614 || 0} why="Préstamo" loan />
-            <Move acc="bofa4962" amount={asign.bofa4962 || 0} why={salWhy} />
-          </div>
-        </li>
+        {((asign.bofa6614 || 0) + (asign.bofa4962 || 0)) > 0 && (
+          <li>
+            Transfiere a BofA en un solo Zelle{' '}
+            <strong>{formatMoney((asign.bofa6614 || 0) + (asign.bofa4962 || 0))}</strong> y allí repártelo:
+            <div className="rep-moves">
+              <Move acc="bofa6614" amount={asign.bofa6614 || 0} why="Préstamo" loan />
+              <Move acc="bofa4962" amount={asign.bofa4962 || 0} why={salWhy} />
+            </div>
+          </li>
+        )}
         <li>
           Lo demás queda en Chase ({formatMoney((asign.chase_mant || 0) + (asign.chase_ops || 0))}):
           <div className="rep-moves">
