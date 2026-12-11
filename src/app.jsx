@@ -80,13 +80,16 @@ function aptTotal(ci,co){
 }
 
 // ── BOATS ────────────────────────────────────────────────────────────────────
+// Fechas especiales de lanchas: [inicio, fin, {kichi, yamaha, l}]
+const BOAT_SPECIAL=[["2026-12-24","2026-12-30",{kichi:250,yamaha:350,l:"Navidad"}]];
+const boatSpecial=(d)=>d&&BOAT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
 const BOATS={
   kichi:{id:"kichi",name:"KICHI",subtitle:"Lancha Clásica",capacity:7,img:IK,
     features:["7 pasajeros","Marino","Salvavidas","Toldo","Equipo de sonido"],
-    price:(d,pax)=>{if(!d)return null;const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
+    price:(d,pax)=>{if(!d)return null;const sp=boatSpecial(d);if(sp&&sp[2].kichi!=null)return{p:sp[2].kichi,l:sp[2].l};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
   yamaha:{id:"yamaha",name:"YAMAHA SX230",subtitle:"High Output · Twin Engine",capacity:9,img:IY,
     features:["9 pasajeros","Marino","Salvavidas","Toldo","2 sillas","Mesa de comer","Equipo de sonido"],
-    price:(d,pax)=>{if(!d)return null;const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay()),ex=(pax||2)>=9?30:0;if(s==="peak")return{p:500+ex,l:"Temp. Alta",ex};if(s==="mid"){if(d.slice(0,7)==="2026-07")return{p:(w?300:260)+ex,l:"Temp. Media",ex};return{p:(w?320:280)+ex,l:"Temp. Media",ex};}return{p:(w?300:260)+ex,l:w?"Vie–Dom":"Lun–Jue",ex};}}
+    price:(d,pax)=>{if(!d)return null;const ex=(pax||2)>=9?30:0;const sp=boatSpecial(d);if(sp&&sp[2].yamaha!=null)return{p:sp[2].yamaha+ex,l:sp[2].l,ex};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:500+ex,l:"Temp. Alta",ex};if(s==="mid"){if(d.slice(0,7)==="2026-07")return{p:(w?300:260)+ex,l:"Temp. Media",ex};return{p:(w?320:280)+ex,l:"Temp. Media",ex};}return{p:(w?300:260)+ex,l:w?"Vie–Dom":"Lun–Jue",ex};}}
 };
 const BOOKED={
   kichi:["2026-06-07","2026-06-13"],
