@@ -54,7 +54,7 @@ function getSeason(d){
 }
 const SC={peak:"#b8860b",mid:"#d97706",low:"#0ea5e9"};
 const SL={peak:"⭐ Alta",mid:"🟡 Media",low:"🟢 Baja"};
-function wifiPrice(d){return getSeason(d)==="peak"?50:25;}
+function wifiPrice(d){const sp=boatSpecial(d);if(sp&&sp[2].wifi!=null)return sp[2].wifi;return getSeason(d)==="peak"?50:25;}
 
 // ── APARTMENT PRICING ────────────────────────────────────────────────────────
 const aptSpecial=(d)=>d&&APT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
@@ -80,8 +80,8 @@ function aptTotal(ci,co){
 }
 
 // ── BOATS ────────────────────────────────────────────────────────────────────
-// Fechas especiales de lanchas: [inicio, fin, {kichi, yamaha, l}]
-const BOAT_SPECIAL=[["2026-12-24","2026-12-30",{kichi:250,yamaha:350,l:"Navidad"}]];
+// Fechas especiales de lanchas: [inicio, fin, {kichi, yamaha, wifi, l}]
+const BOAT_SPECIAL=[["2026-12-24","2026-12-30",{kichi:250,yamaha:350,wifi:25,l:"Navidad"}]];
 const boatSpecial=(d)=>d&&BOAT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
 const BOATS={
   kichi:{id:"kichi",name:"KICHI",subtitle:"Lancha Clásica",capacity:7,img:IK,
