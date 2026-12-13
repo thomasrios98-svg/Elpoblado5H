@@ -597,11 +597,23 @@ function tucacasCashTier(p) {
   return 0;
 }
 
+/** Identifica gastos operativos semanales de salidas (marinos, toques de muelle, gasolina). */
+function isWeeklySalidaExpense(p) {
+  if (p.salidaKind === 'marino' || p.salidaKind === 'muelle' || p.salidaKind === 'gasolina') return true;
+  const title = String(p.title || '');
+  return (
+    !/aguinaldo/i.test(title) &&
+    /marinos?\s+pendientes|toques?\s+de\s+muelle|gasolina\s+por\s+reponer/i.test(title)
+  );
+}
+
 /**
  * Evalúa qué pagos programados ya se pueden pagar hoy sin afectar el colchón semanal
  * de Operación ni tocar Préstamo (salvo pagos propios del préstamo).
  * Prioriza el Efectivo Tucacas primero para marinos y toques de muelle, y si sobra,
  * para mensualidad de la marina y mensualidad de Richard.
+ * Los gastos operativos semanales de salidas (marinos, toques, gasolina) sí pueden usar
+ * la liquidez real de Operación (BTC + Bs + Chase Ops positivo), pues para ellos existe el colchón.
  */
 export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNeed) {
   const opsTotal = sectionTotal(balances, 'ops');
@@ -609,6 +621,11 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
   const preTotal = sectionTotal(balances, 'pre');
   const salTotal = sectionTotal(balances, 'sal');
   const tucacasCashTotal = r2(Math.max(0, Number(balances.efectivo || 0)));
+  const opsLiquidNonCash = r2(
+    Math.max(0, Number(balances.btc || 0)) +
+      Math.max(0, Number(balances.banesco || 0)) +
+      Math.max(0, Number(balances.chase_ops || 0))
+  );
 
   const potFree = {
     ops: r2(Math.max(0, opsTotal - weeklyNeed)),
@@ -625,7 +642,8 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
       const remaining = r2(Math.max(0, totalAmount - paidAmount));
       const sec = expenseSection({ category: p.category, description: p.title });
       const cashTier = tucacasCashTier(p);
-      return { ...p, totalAmount, paidAmount, remaining, sec, cashTier };
+      const weeklySalida = isWeeklySalidaExpense(p);
+      return { ...p, totalAmount, paidAmount, remaining, sec, cashTier, weeklySalida };
     })
     .filter((p) => p.remaining > 0)
     .sort((a, b) => {
@@ -655,6 +673,7 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     }
   }
   const cashUsed = r2(tucacasCashTotal - remCash);
+  let remOpsLiquid = opsLiquidNonCash;
   const runningBudget = {
     ...potFree,
     // El efectivo ya reservado a pagos locales no se vuelve a contar en ops libre
@@ -669,9 +688,23 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     totalPending = r2(totalPending + p.remaining);
     const cashPart = cashAlloc.get(p.id) || 0;
     const afterCash = r2(p.remaining - cashPart);
-    const availPot = runningBudget[p.sec] || 0;
-    const potPart = afterCash > 0 ? r2(Math.min(availPot, afterCash)) : 0;
-    if (potPart > 0) runningBudget[p.sec] = r2(availPot - potPart);
+    let potPart = 0;
+    if (afterCash > 0) {
+      if (p.sec === 'ops' && p.weeklySalida) {
+        potPart = r2(Math.min(remOpsLiquid, afterCash));
+        if (potPart > 0) {
+          remOpsLiquid = r2(remOpsLiquid - potPart);
+          runningBudget.ops = r2(Math.max(0, runningBudget.ops - potPart));
+        }
+      } else {
+        const availPot = runningBudget[p.sec] || 0;
+        potPart = r2(Math.min(availPot, afterCash));
+        if (potPart > 0) {
+          runningBudget[p.sec] = r2(availPot - potPart);
+          if (p.sec === 'ops') remOpsLiquid = r2(Math.max(0, remOpsLiquid - potPart));
+        }
+      }
+    }
 
     const canPayNow = r2(cashPart + potPart);
     const missing = r2(Math.max(0, p.remaining - canPayNow));
@@ -684,7 +717,7 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
       readiness = 'partial';
     }
 
-    const payWithTucacas = cashPart > 0;
+    const payWithTucacas = cashPart > 0 && potPart <= 0;
     return { ...p, readiness, canPayNow, missing, cashPart, payWithTucacas };
   });
 
