@@ -35,25 +35,32 @@ const SALIDA_BOATS = [
   { id: 'bebada', label: 'La Bebada · Diego (25–30 L)', marino: 50, muelle: 10, gasolina: 15, litros: '30 L' },
 ];
 
+function formatPaySources(sources) {
+  if (!sources || sources.length === 0) return '';
+  if (sources.length === 1) return sources[0].label;
+  return sources.map((s) => `${s.label} (${formatMoney(s.amount)})`).join(' + ');
+}
+
 function ReadinessBadge({ item }) {
+  const srcText = formatPaySources(item.paySources);
   if (item.readiness === 'ready') {
     return (
-      <span className="badge income" style={{ whiteSpace: 'nowrap' }}>
-        {item.payWithTucacas ? '🟢 Pagar con Efectivo Tucacas' : '🟢 Ya puedes pagarlo'}
+      <span className="badge income" style={{ whiteSpace: 'normal', lineHeight: 1.3 }}>
+        {srcText ? `🟢 Pagar con ${srcText}` : '🟢 Ya puedes pagarlo'}
       </span>
     );
   }
   if (item.readiness === 'partial') {
     return (
-      <span className="badge general" style={{ whiteSpace: 'nowrap' }}>
-        {item.payWithTucacas
-          ? `🟡 Abonar ${formatMoney(item.canPayNow)} (Efectivo Tucacas) · faltan ${formatMoney(item.missing)}`
+      <span className="badge general" style={{ whiteSpace: 'normal', lineHeight: 1.3 }}>
+        {srcText
+          ? `🟡 Abonar ${formatMoney(item.canPayNow)} (${srcText}) · faltan ${formatMoney(item.missing)}`
           : `🟡 Puedes abonar ${formatMoney(item.canPayNow)} · faltan ${formatMoney(item.missing)}`}
       </span>
     );
   }
   return (
-    <span className="badge expense" style={{ whiteSpace: 'nowrap' }}>
+    <span className="badge expense" style={{ whiteSpace: 'normal', lineHeight: 1.3 }}>
       {item.remaining <= 100
         ? `🟠 Faltan ${formatMoney(item.missing)} en ${SEC_LABEL[item.sec]} (puedes prestar de otro pote)`
         : `🔴 Esperar · faltan ${formatMoney(item.missing)} en ${SEC_LABEL[item.sec]}`}

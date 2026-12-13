@@ -682,6 +682,30 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     ops: r2(Math.max(0, opsTotal - cashUsed - weeklyNeed)),
   };
 
+  // Saldos reales disponibles por cuenta para recomendar exactamente de dónde sacar cada pago.
+  const SOURCE_ORDER = {
+    ops: ['banesco', 'btc', 'chase_ops'],
+    mant: ['sol', 'chase_mant'],
+    sal: ['eth', 'bofa4962'],
+    pre: ['usdt', 'bofa6614'],
+  };
+  const SOURCE_LABELS = {
+    efectivo: 'Efectivo Tucacas',
+    banesco: 'Bolívares (Bs)',
+    btc: 'Binance BTC',
+    chase_ops: 'Chase Ops',
+    sol: 'Binance SOL',
+    chase_mant: 'Chase Mant.',
+    eth: 'Binance ETH',
+    bofa4962: 'BofA 4962',
+    usdt: 'Binance USDT',
+    bofa6614: 'BofA 6614',
+  };
+  const remAcc = {};
+  for (const list of Object.values(SOURCE_ORDER)) {
+    for (const acc of list) remAcc[acc] = r2(Math.max(0, Number(balances[acc] || 0)));
+  }
+
   let readyCount = 0;
   let readyTotal = 0;
   let totalPending = 0;
@@ -708,6 +732,22 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
       }
     }
 
+    const paySources = [];
+    if (cashPart > 0) {
+      paySources.push({ acc: 'efectivo', label: SOURCE_LABELS.efectivo, amount: cashPart });
+    }
+    let remNeed = potPart;
+    for (const acc of SOURCE_ORDER[p.sec] || []) {
+      if (!(remNeed > 0)) break;
+      const avail = remAcc[acc] || 0;
+      const take = r2(Math.min(avail, remNeed));
+      if (take > 0) {
+        paySources.push({ acc, label: SOURCE_LABELS[acc] || acc, amount: take });
+        remAcc[acc] = r2(avail - take);
+        remNeed = r2(remNeed - take);
+      }
+    }
+
     const canPayNow = r2(cashPart + potPart);
     const missing = r2(Math.max(0, p.remaining - canPayNow));
     let readiness = 'wait';
@@ -720,7 +760,7 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     }
 
     const payWithTucacas = cashPart > 0 && potPart <= 0;
-    return { ...p, readiness, canPayNow, missing, cashPart, payWithTucacas };
+    return { ...p, readiness, canPayNow, missing, cashPart, payWithTucacas, paySources };
   });
 
   const paid = (scheduledPayments || []).filter(
