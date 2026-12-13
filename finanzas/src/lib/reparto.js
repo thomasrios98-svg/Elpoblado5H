@@ -647,9 +647,11 @@ export function evaluateScheduledPayments(scheduledPayments, balances, weeklyNee
     })
     .filter((p) => p.remaining > 0)
     .sort((a, b) => {
-      // Primero los cubribles con Efectivo Tucacas (Tier 1: marinos/muelle), luego prioridad normal
+      // 1) Marinos y toques de muelle (Tier 1), 2) Gasolina por reponer (semanal de salidas), 3) resto por prioridad/fecha
       if (a.cashTier === 1 && b.cashTier !== 1) return -1;
       if (b.cashTier === 1 && a.cashTier !== 1) return 1;
+      if (a.weeklySalida && !b.weeklySalida) return -1;
+      if (!a.weeklySalida && b.weeklySalida) return 1;
       const pa = PRIORITY_RANK[a.priority] ?? 1;
       const pb = PRIORITY_RANK[b.priority] ?? 1;
       if (pa !== pb) return pa - pb;
