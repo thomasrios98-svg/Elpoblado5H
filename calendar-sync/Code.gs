@@ -548,6 +548,41 @@ function limpiarDuplicadoAptoEne2027() {
   syncAzulANaranja();
 }
 
+/**
+ * Crea en el calendario Azul los 3 recordatorios de cuotas Cashea por los 5 bidones (29 dic, 13 ene, 28 ene).
+ * Idempotente: no duplica si ya existen. Excluido automáticamente del calendario Naranja por "Recordatorio / cuota".
+ */
+function crearRecordatoriosCasheaBidones() {
+  const blueCal = CalendarApp.getDefaultCalendar();
+  const cuotas = [
+    { num: '1/3', date: '2026-12-29' },
+    { num: '2/3', date: '2027-01-13' },
+    { num: '3/3', date: '2027-01-28' },
+  ];
+  const desc =
+    'Cuota Cashea por 5 bidones de gasolina ($21.50 BCV dólar):\n' +
+    '• 3 bidones lanchas propias: $12.90 BCV\n' +
+    '• 2 bidones La Bebada (Diego Martini): $8.60 BCV\n' +
+    'Total cuota: $21.50 BCV.';
+
+  cuotas.forEach(function (c) {
+    const title = 'Recordatorio cuota ' + c.num + ' Cashea — 5 bidones ($21.50 BCV)';
+    const start = new Date(c.date + 'T09:00:00-04:00');
+    const end = new Date(c.date + 'T09:30:00-04:00');
+    const existing = blueCal.getEventsForDay(start).some(function (ev) {
+      return /cashea.*bidones/i.test(ev.getTitle() || '');
+    });
+    if (existing) {
+      Logger.log('ℹ Ya existe recordatorio en ' + c.date + ', se omite.');
+      return;
+    }
+    const ev = blueCal.createEvent(title, start, end, { description: desc });
+    ev.addPopupReminder(60); // aviso 1 hora antes (8:00 AM)
+    ev.addPopupReminder(1440); // aviso 1 día antes
+    Logger.log('✅ Creado: ' + title + ' (' + c.date + ' 09:00)');
+  });
+}
+
 function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNote) {
   const docId = 'sp_salida_' + kind + '_' + unit;
   const base =
