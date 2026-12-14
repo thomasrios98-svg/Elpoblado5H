@@ -364,7 +364,9 @@ function App(){
   const[notas,setNotas]=useState("");
   const[done,setDone]=useState(false);
   const[lastDep,setLastDep]=useState(0);
-  const[gcBooked,setGcBooked]=useState({kichi:[],yamaha:[],apt:[],wifi:[]});
+  // Bloqueo temporal de Kichi como respaldo mientras entregan Luki Sea (18–21 dic 2026)
+  const KICHI_TEMP_HOLD=["2026-12-18","2026-12-19","2026-12-20","2026-12-21"];
+  const[gcBooked,setGcBooked]=useState({kichi:[...KICHI_TEMP_HOLD],yamaha:[],apt:[],wifi:[]});
   useEffect(()=>{
     const fetchGCal=async()=>{
       try{
@@ -373,7 +375,7 @@ function App(){
         const res=await fetch(url);
         if(!res.ok){console.warn("[GCal] Error HTTP:",res.status);return;}
         const data=await res.json();
-        const nb={kichi:[],yamaha:[],apt:[],wifi:[]};
+        const nb={kichi:[...KICHI_TEMP_HOLD],yamaha:[],apt:[],wifi:[]};
         (data.items||[]).forEach(ev=>{
           const title=(ev.summary||"").toLowerCase();
           const startD=(ev.start?.date||ev.start?.dateTime||"").slice(0,10);
