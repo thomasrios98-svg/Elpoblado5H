@@ -237,6 +237,7 @@ export function allocate({
   unit = null,
   pendingThirdPartyAdv = null,
   pendingBinance = null,
+  date = null,
 }) {
   const world = worldOf(method);
   const noMin = { binanceDeferred: null, binanceDeferredTotal: 0, binanceReleased: null, binanceReleasedTotal: 0 };
@@ -271,11 +272,21 @@ export function allocate({
         ...noMin,
       };
     }
-    const preAcc = world === 'zelle' ? 'bofa6614' : 'usdt';
+    const accMap = WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'];
+    const preAcc = accMap.pre;
+    const reimbSec = { pre: 0, mant: 0, sal: 0, ops: 0 };
+    for (const r of reimb) {
+      if (r.sec in reimbSec) reimbSec[r.sec] = r2(reimbSec[r.sec] + r.amount);
+    }
+    // Desde el 15/12/2026: si la sección reembolsada por Diego (ej. Mantenimiento) le debe
+    // a otro pote (ej. Préstamo), ese reembolso repone automáticamente el préstamo interno.
+    const loanRepays = !date || date >= '2026-12-15' ? applyLoanRepayments(reimbSec, pendingLoans) : [];
     const asign = {};
     if (commission > 0) asign[preAcc] = commission;
-    for (const r of reimb) {
-      asign[r.acc] = r2((asign[r.acc] || 0) + r.amount);
+    for (const [sec, amt] of Object.entries(reimbSec)) {
+      if (!(amt > 0)) continue;
+      const targetAcc = accMap[sec];
+      if (targetAcc) asign[targetAcc] = r2((asign[targetAcc] || 0) + amt);
     }
     const minRes = world === 'binance' || world === 'bs' ? applyBinanceMinConvert(asign, pendingBinance) : noMin;
     return {
@@ -285,7 +296,7 @@ export function allocate({
       cashOwed: null,
       comp: null,
       compTotal: 0,
-      loanRepays: [],
+      loanRepays,
       thirdParty,
       ...minRes,
     };
@@ -443,6 +454,7 @@ export function computeReparto(movements, repartoMovs) {
         unit: mv.unit,
         pendingThirdPartyAdv: thirdPartyAdvAntes,
         pendingBinance: binanceAntes,
+        date: mv.date,
       });
 
       if (res.thirdParty) {
@@ -534,6 +546,9 @@ export function computeReparto(movements, repartoMovs) {
   for (const k of Object.keys(balances)) balances[k] = r2(balances[k]);
   const pendingCompTotal = r2(pendingComp.pre + pendingComp.mant + pendingComp.sal);
   const pendingLoansTotal = r2(pendingLoans.reduce((s, l) => s + l.amount, 0));
+  const pendingThirdPartyAdvTotal = r2(
+    pendingThirdPartyAdv.ops + pendingThirdPartyAdv.mant + pendingThirdPartyAdv.pre + pendingThirdPartyAdv.sal
+  );
   const pendingBinanceTotal = r2(pendingBinance.sol + pendingBinance.eth + pendingBinance.btc);
   return {
     balances,
@@ -544,6 +559,8 @@ export function computeReparto(movements, repartoMovs) {
     pendingCompTotal,
     pendingLoans,
     pendingLoansTotal,
+    pendingThirdPartyAdv,
+    pendingThirdPartyAdvTotal,
     thirdPartyDue,
     pendingBinance,
     pendingBinanceTotal,
