@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { addMonths, format, parseISO } from 'date-fns';
 import { useData } from '../context/DataContext';
 import StatCard from '../components/StatCard';
+import ZarpesMarinosCard from '../components/ZarpesMarinosCard';
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_SCOPES,
@@ -422,6 +423,8 @@ export default function ScheduledPayments() {
           </button>
         </div>
       </form>
+
+      <ZarpesMarinosCard />
 
       <div className="card" style={{ marginTop: 16 }}>
         <div className="section-title">Pendientes por pagar ({evalRes.items.length})</div>
