@@ -2,12 +2,15 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
+const crypto = require('node:crypto');
 
 admin.initializeApp();
 const db = admin.firestore();
 
 const anthropicApiKey = defineSecret('ANTHROPIC_API_KEY');
 const anthropicModel = defineString('ANTHROPIC_MODEL', { default: 'claude-sonnet-5' });
+const binanceApiKey = defineSecret('BINANCE_API_KEY');
+const binanceApiSecret = defineSecret('BINANCE_API_SECRET');
 
 const MAX_QUESTION_LENGTH = 1000;
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
@@ -143,3 +146,173 @@ exports.getBcvEurRate = onCall({ cors: true, timeoutSeconds: 30 }, async () => {
     );
   }
 });
+
+// ---------------------------------------------------------------------------
+// Binance en vivo (API solo lectura: Spot + Fondos + Simple Earn Flexible)
+// Se despliega en europe-west1 para evitar el bloqueo geográfico (HTTP 451)
+// que Binance aplica a IPs de EE. UU. (us-central1).
+// ---------------------------------------------------------------------------
+const BINANCE_BASE_URLS = ['https://api.binance.com', 'https://api1.binance.com', 'https://api2.binance.com'];
+const BINANCE_ASSETS = ['USDT', 'BTC', 'SOL', 'ETH', 'USDC'];
+
+async function binanceFetch(path, { apiKey, apiSecret, params = {}, method = 'GET', signed = false }) {
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null) query.append(k, String(v));
+  }
+  if (signed) {
+    query.append('timestamp', String(Date.now()));
+    query.append('recvWindow', '10000');
+    const sig = crypto.createHmac('sha256', apiSecret).update(query.toString()).digest('hex');
+    query.append('signature', sig);
+  }
+  const qs = query.toString();
+  let lastErr = null;
+  for (const base of BINANCE_BASE_URLS) {
+    const url = `${base}${path}${qs ? `?${qs}` : ''}`;
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: apiKey ? { 'X-MBX-APIKEY': apiKey } : undefined,
+        signal: AbortSignal.timeout(10000),
+      });
+      const text = await res.text();
+      if (res.status === 451) {
+        lastErr = new Error(`HTTP 451 en ${base}`);
+        continue;
+      }
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed?.msg) msg = `Binance (${parsed.code || res.status}): ${parsed.msg}`;
+        } catch {}
+        throw new Error(msg);
+      }
+      return JSON.parse(text);
+    } catch (err) {
+      lastErr = err;
+      if (!String(err?.message || '').includes('451')) throw err;
+    }
+  }
+  throw lastErr || new Error('No se pudo conectar a Binance.');
+}
+
+exports.getBinanceBalances = onCall(
+  {
+    region: 'europe-west1',
+    secrets: [binanceApiKey, binanceApiSecret],
+    cors: true,
+    timeoutSeconds: 30,
+  },
+  async () => {
+    const apiKey = (binanceApiKey.value() || '').trim();
+    const apiSecret = (binanceApiSecret.value() || '').trim();
+    if (!apiKey || !apiSecret || apiKey === 'PENDIENTE' || apiSecret === 'PENDIENTE') {
+      throw new HttpsError(
+        'failed-precondition',
+        'Falta conectar tu API Key solo lectura de Binance. Créala en Binance (solo permiso "Enable Reading") y configúrala en Firebase Secrets.'
+      );
+    }
+
+    try {
+      const [spotData, fundingData, earnData, tickerData] = await Promise.all([
+        binanceFetch('/api/v3/account', { apiKey, apiSecret, signed: true }),
+        binanceFetch('/sapi/v1/asset/get-funding-asset', {
+          apiKey,
+          apiSecret,
+          method: 'POST',
+          signed: true,
+        }).catch((err) => {
+          logger.warn('Binance Funding wallet warning:', err?.message);
+          return [];
+        }),
+        binanceFetch('/sapi/v1/simple-earn/flexible/position', {
+          apiKey,
+          apiSecret,
+          params: { size: 100 },
+          signed: true,
+        }).catch((err) => {
+          logger.warn('Binance Simple Earn warning:', err?.message);
+          return { rows: [] };
+        }),
+        binanceFetch('/api/v3/ticker/price', {
+          params: { symbols: JSON.stringify(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']) },
+          signed: false,
+        }),
+      ]);
+
+      const qty = { USDT: 0, BTC: 0, SOL: 0, ETH: 0, USDC: 0 };
+
+      // 1) Spot
+      for (const b of spotData?.balances || []) {
+        if (BINANCE_ASSETS.includes(b.asset)) {
+          qty[b.asset] += Number(b.free || 0) + Number(b.locked || 0);
+        }
+      }
+
+      // 2) Funding / Fondos (P2P)
+      if (Array.isArray(fundingData)) {
+        for (const b of fundingData) {
+          if (BINANCE_ASSETS.includes(b.asset)) {
+            qty[b.asset] +=
+              Number(b.free || 0) +
+              Number(b.locked || 0) +
+              Number(b.freeze || 0) +
+              Number(b.withdrawing || 0);
+          }
+        }
+      }
+
+      // 3) Simple Earn Flexible
+      for (const row of earnData?.rows || []) {
+        if (BINANCE_ASSETS.includes(row.asset)) {
+          qty[row.asset] += Number(row.totalAmount || 0);
+        }
+      }
+
+      const prices = { BTC: 0, ETH: 0, SOL: 0 };
+      if (Array.isArray(tickerData)) {
+        for (const t of tickerData) {
+          if (t.symbol === 'BTCUSDT') prices.BTC = Number(t.price || 0);
+          if (t.symbol === 'ETHUSDT') prices.ETH = Number(t.price || 0);
+          if (t.symbol === 'SOLUSDT') prices.SOL = Number(t.price || 0);
+        }
+      }
+
+      const r2 = (v) => Math.round(v * 100) / 100;
+      const usd = {
+        usdt: r2(qty.USDT),
+        btc: r2(qty.BTC * prices.BTC),
+        sol: r2(qty.SOL * prices.SOL),
+        eth: r2(qty.ETH * prices.ETH),
+        usdc: r2(qty.USDC),
+      };
+      const totalUsd = r2(usd.usdt + usd.btc + usd.sol + usd.eth);
+
+      return {
+        usd,
+        qty: {
+          usdt: Number(qty.USDT.toFixed(4)),
+          btc: Number(qty.BTC.toFixed(8)),
+          sol: Number(qty.SOL.toFixed(6)),
+          eth: Number(qty.ETH.toFixed(6)),
+          usdc: Number(qty.USDC.toFixed(4)),
+        },
+        prices: {
+          btc: r2(prices.BTC),
+          eth: r2(prices.ETH),
+          sol: r2(prices.SOL),
+        },
+        totalUsd,
+        fetchedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      logger.error('Error consultando Binance:', err);
+      throw new HttpsError(
+        'unavailable',
+        err?.message || 'No se pudieron leer los saldos de Binance.'
+      );
+    }
+  }
+);

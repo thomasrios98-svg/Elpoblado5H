@@ -37,6 +37,7 @@ export function DataProvider({ children }) {
   const [scheduledPayments, setScheduledPayments] = useState([]);
   const [scheduledError, setScheduledError] = useState(null);
   const [zarpes, setZarpes] = useState([]);
+  const [bankAlerts, setBankAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -143,6 +144,15 @@ export function DataProvider({ children }) {
         },
         (err) => console.error('[finanzas] Firestore (zarpes):', err)
       ),
+      onSnapshot(
+        collection(db, 'bankAlerts'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || Number(b.emailTs || 0) - Number(a.emailTs || 0));
+          setBankAlerts(list);
+        },
+        (err) => console.error('[finanzas] Firestore (bankAlerts):', err)
+      ),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
@@ -221,6 +231,7 @@ export function DataProvider({ children }) {
       scheduledPayments,
       scheduledError,
       zarpes,
+      bankAlerts,
       loading,
       error,
       sheetsSync,
@@ -292,6 +303,12 @@ export function DataProvider({ children }) {
       deleteZarpe: async (id) => {
         await deleteDoc(doc(db, 'zarpes', id));
       },
+      updateBankAlert: async (id, data) => {
+        await updateDoc(doc(db, 'bankAlerts', id), { ...data, updatedAt: serverTimestamp() });
+      },
+      deleteBankAlert: async (id) => {
+        await deleteDoc(doc(db, 'bankAlerts', id));
+      },
     }),
     [
       movements,
@@ -302,6 +319,7 @@ export function DataProvider({ children }) {
       scheduledPayments,
       scheduledError,
       zarpes,
+      bankAlerts,
       loading,
       error,
       sheetsSync,

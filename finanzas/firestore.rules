@@ -44,6 +44,12 @@ service cloud.firestore {
       allow create, update: if isValidZarpe(request.resource.data);
     }
 
+    match /bankAlerts/{id} {
+      allow read: if true;
+      allow delete: if true;
+      allow create, update: if isValidBankAlert(request.resource.data);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
@@ -100,5 +106,13 @@ service cloud.firestore {
       && d.unit is string && d.unit.size() > 0
       && d.captain is string && d.captain.size() > 0
       && d.payStatus in ['pending', 'paid', 'personal', 'cancelled'];
+  }
+
+  function isValidBankAlert(d) {
+    return isDateString(d.date)
+      && d.bank in ['bofa', 'chase']
+      && d.direction in ['in', 'out']
+      && d.amount is number && d.amount > 0
+      && d.status in ['new', 'dismissed', 'recorded'];
   }
 }

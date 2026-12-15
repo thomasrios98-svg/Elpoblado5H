@@ -18,3 +18,4 @@ const firebaseConfig = {
 export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const functions = getFunctions(app);
+export const functionsEu = getFunctions(app, 'europe-west1');
