@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { httpsCallable } from 'firebase/functions';
 import { functionsEu } from '../firebase';
@@ -50,7 +50,7 @@ export default function Balances() {
   const [showAllAlerts, setShowAllAlerts] = useState(false);
 
   const rep = useMemo(() => computeReparto(movements, repartoMovs), [movements, repartoMovs]);
-  const { balances, thirdPartyDue } = rep;
+  const { balances, thirdPartyDue, incomes: repIncomes } = rep;
 
   const banksTotal = r2(
     Number(balances.bofa6614 || 0) +
@@ -84,7 +84,7 @@ export default function Balances() {
     };
   }, [binanceLive, balances, binanceTotal]);
 
-  async function handleFetchBinance() {
+  const handleFetchBinance = useCallback(async () => {
     setBinanceBusy(true);
     setBinanceError(null);
     setReconcileMsg(null);
@@ -97,7 +97,11 @@ export default function Balances() {
     } finally {
       setBinanceBusy(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    handleFetchBinance();
+  }, [handleFetchBinance]);
 
   async function handleReconcileBinance() {
     if (!binanceComparison?.hasDiff) return;
@@ -128,8 +132,9 @@ export default function Balances() {
     }
   }
 
-  // Detectar si cada alerta bancaria ya aparece en movimientos o repartoMovs (±2 días, ±$0.05)
+  // Detectar si cada alerta bancaria ya aparece en movimientos, repartoMovs o traspasos internos Chase -> BofA
   const enrichedAlerts = useMemo(() => {
+    const zelleRepartos = (repIncomes || []).filter((inc) => inc.world === 'zelle');
     const list = (bankAlerts || []).map((a) => {
       const amt = Number(a.amount || 0);
       const matchedMov = (movements || []).find(
@@ -140,24 +145,53 @@ export default function Balances() {
             (r) => Math.abs(Number(r.monto || 0) - amt) <= 0.05 && dayDiff(r.fecha, a.date) <= 2
           )
         : null;
+      let matchedInternal = null;
+      if (!matchedMov && !matchedRep && a.bank === 'bofa' && a.direction === 'in') {
+        const inc = zelleRepartos.find((x) => {
+          if (dayDiff(x.mv?.date, a.date) > 4) return false;
+          const b6614 = r2(Number(x.asign?.bofa6614 || 0));
+          const b4962 = r2(Number(x.asign?.bofa4962 || 0));
+          const sumBofa = r2(b6614 + b4962);
+          return (
+            (sumBofa > 0 && Math.abs(sumBofa - amt) <= 0.1) ||
+            (b6614 > 0 && Math.abs(b6614 - amt) <= 0.1) ||
+            (b4962 > 0 && Math.abs(b4962 - amt) <= 0.1)
+          );
+        });
+        if (inc) {
+          matchedInternal = `Traspaso interno de reparto (${inc.mv?.description || inc.mv?.date})`;
+        } else if (/thomas\s+rios/i.test(a.counterparty || '')) {
+          matchedInternal = 'Traspaso interno propio (Chase → BofA)';
+        }
+      }
       return {
         ...a,
-        matched: Boolean(matchedMov || matchedRep),
+        matched: Boolean(matchedMov || matchedRep || matchedInternal),
         matchNote: matchedMov
           ? matchedMov.description
           : matchedRep
             ? matchedRep.nota || `${matchedRep.de} → ${matchedRep.a}`
-            : null,
+            : matchedInternal,
       };
     });
     return list;
-  }, [bankAlerts, movements, repartoMovs]);
+  }, [bankAlerts, movements, repartoMovs, repIncomes]);
 
   const pendingAlerts = useMemo(
     () => enrichedAlerts.filter((a) => a.status === 'new'),
     [enrichedAlerts]
   );
+  const pendingMatchedAlerts = useMemo(
+    () => pendingAlerts.filter((a) => a.matched),
+    [pendingAlerts]
+  );
   const visibleAlerts = showAllAlerts ? enrichedAlerts.slice(0, 25) : pendingAlerts.slice(0, 15);
+
+  async function handleDismissAllMatched() {
+    for (const a of pendingMatchedAlerts) {
+      await updateBankAlert(a.id, { status: 'dismissed' });
+    }
+  }
 
   if (loading) return <div className="empty-state">Cargando saldos…</div>;
 
@@ -342,15 +376,26 @@ export default function Balances() {
               </span>
             )}
           </span>
-          {enrichedAlerts.length > 0 && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => setShowAllAlerts((v) => !v)}
-            >
-              {showAllAlerts ? 'Ver solo pendientes' : `Ver historial (${enrichedAlerts.length})`}
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {pendingMatchedAlerts.length > 0 && !showAllAlerts && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={handleDismissAllMatched}
+              >
+                ✓ Limpiar {pendingMatchedAlerts.length} ya cuadradas
+              </button>
+            )}
+            {enrichedAlerts.length > 0 && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setShowAllAlerts((v) => !v)}
+              >
+                {showAllAlerts ? 'Ver solo pendientes' : `Ver historial (${enrichedAlerts.length})`}
+              </button>
+            )}
+          </div>
         </div>
 
         {visibleAlerts.length === 0 ? (
