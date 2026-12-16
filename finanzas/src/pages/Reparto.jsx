@@ -521,7 +521,6 @@ export default function Reparto() {
   const [doneMsg, setDoneMsg] = useState('');
   const [splitMethods, setSplitMethods] = useState({});
   const [binanceLive, setBinanceLive] = useState(null);
-  const [syncingCrypto, setSyncingCrypto] = useState(false);
 
   const fetchBinanceLive = useCallback(async () => {
     try {
@@ -746,43 +745,21 @@ export default function Reparto() {
     if (window.confirm('¿Borrar este movimiento entre cuentas?')) await deleteRepartoMov(id);
   }
 
-  const cryptoDiffs = useMemo(() => {
-    if (!binanceLive?.usd) return [];
-    return ['btc', 'eth', 'sol']
-      .map((coin) => {
-        const appVal = r2(Number(balances[coin] || 0));
-        const realVal = r2(Number(binanceLive.usd[coin] || 0));
-        const diff = r2(realVal - appVal);
-        return { coin, appVal, realVal, diff };
-      })
-      .filter((x) => Math.abs(x.diff) >= 0.05);
-  }, [binanceLive, balances]);
+  const displayBalances = useMemo(() => {
+    if (!binanceLive?.usd) return balances;
+    return {
+      ...balances,
+      usdt: r2(Number(binanceLive.usd.usdt ?? balances.usdt)),
+      btc: r2(Number(binanceLive.usd.btc ?? balances.btc)),
+      sol: r2(Number(binanceLive.usd.sol ?? balances.sol)),
+      eth: r2(Number(binanceLive.usd.eth ?? balances.eth)),
+    };
+  }, [balances, binanceLive]);
 
-  const cryptoDiffTotal = useMemo(
-    () => r2(cryptoDiffs.reduce((s, x) => s + x.diff, 0)),
-    [cryptoDiffs]
+  const displayTotals = useMemo(
+    () => Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, sectionTotal(displayBalances, s.id)])),
+    [displayBalances]
   );
-
-  async function handleSyncCryptoPrices() {
-    if (!cryptoDiffs.length) return;
-    setSyncingCrypto(true);
-    try {
-      for (const x of cryptoDiffs) {
-        const isUp = x.diff > 0;
-        await addRepartoMov({
-          fecha: today,
-          de: isUp ? REPARTO_AJUSTE : x.coin,
-          a: isUp ? x.coin : REPARTO_AJUSTE,
-          monto: r2(Math.abs(x.diff)),
-          reponer: false,
-          nota: `Cuadre precio en vivo Binance (${x.coin.toUpperCase()} real ${formatMoney(x.realVal)})`,
-        });
-      }
-      await fetchBinanceLive();
-    } finally {
-      setSyncingCrypto(false);
-    }
-  }
 
   if (loading) return <div className="empty-state">Cargando datos…</div>;
 
@@ -842,18 +819,10 @@ export default function Reparto() {
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
           >
             <span>Saldos</span>
-            {cryptoDiffs.length > 0 && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={handleSyncCryptoPrices}
-                disabled={syncingCrypto}
-                title="Iguala BTC, ETH y SOL al precio real en vivo de Binance (sin tocar USDT)"
-              >
-                {syncingCrypto
-                  ? 'Cuadrando cripto…'
-                  : `🔄 Cuadrar cripto (${cryptoDiffTotal > 0 ? '+' : ''}${formatMoney(cryptoDiffTotal)})`}
-              </button>
+            {binanceLive && (
+              <span className="text-muted" style={{ fontSize: 12, fontWeight: 500 }}>
+                🟢 Binance en vivo
+              </span>
             )}
           </div>
           <div className="rep-sections">
@@ -861,37 +830,22 @@ export default function Reparto() {
               <div key={s.id} className={'rep-sec' + (s.id === 'pre' ? ' loan' : '')}>
                 <div className="rep-sec-head">
                   <span>{s.label}</span>
-                  <strong>{formatMoney(totals[s.id])}</strong>
+                  <strong>{formatMoney(displayTotals[s.id])}</strong>
                 </div>
                 {s.id === 'pre' && (
-                  <div className="rep-bar" role="img" aria-label={`Ahorrado ${formatMoney(totals.pre)} de ${formatMoney(REPARTO.prestamoMeta)}`}>
-                    <i style={{ width: Math.max(0, Math.min(100, (totals.pre / REPARTO.prestamoMeta) * 100)) + '%' }} />
+                  <div className="rep-bar" role="img" aria-label={`Ahorrado ${formatMoney(displayTotals.pre)} de ${formatMoney(REPARTO.prestamoMeta)}`}>
+                    <i style={{ width: Math.max(0, Math.min(100, (displayTotals.pre / REPARTO.prestamoMeta) * 100)) + '%' }} />
                   </div>
                 )}
-                {REPARTO_ACCOUNTS.filter((a) => a.sec === s.id).map((a) => {
-                  const liveVal = binanceLive?.usd && a.id in binanceLive.usd ? Number(binanceLive.usd[a.id]) : null;
-                  const liveDiff = liveVal !== null ? r2(liveVal - Number(balances[a.id] || 0)) : 0;
-                  return (
-                    <div key={a.id} className="rep-acc">
-                      <span>
-                        {a.label}
-                        {liveVal !== null && Math.abs(liveDiff) >= 0.05 && (
-                          <span
-                            className="text-muted"
-                            style={{ fontSize: 11, marginLeft: 6 }}
-                            title={`Real en Binance ahora: ${formatMoney(liveVal)}`}
-                          >
-                            (real {formatMoney(liveVal)})
-                          </span>
-                        )}
-                      </span>
-                      <span>{formatMoney(balances[a.id])}</span>
-                    </div>
-                  );
-                })}
+                {REPARTO_ACCOUNTS.filter((a) => a.sec === s.id).map((a) => (
+                  <div key={a.id} className="rep-acc">
+                    <span>{a.label}</span>
+                    <span>{formatMoney(displayBalances[a.id])}</span>
+                  </div>
+                ))}
                 {s.id === 'pre' && (
                   <>
-                    <div className="rep-acc"><span>Falta para {formatMoney(REPARTO.prestamoMeta)}</span><span>{formatMoney(Math.max(0, REPARTO.prestamoMeta - totals.pre))}</span></div>
+                    <div className="rep-acc"><span>Falta para {formatMoney(REPARTO.prestamoMeta)}</span><span>{formatMoney(Math.max(0, REPARTO.prestamoMeta - displayTotals.pre))}</span></div>
                     <div className="rep-acc"><span>Próximo interés ({formatMoney(REPARTO.interes)})</span><span>{formatDate(ni.date)} · {ni.days} d</span></div>
                   </>
                 )}
