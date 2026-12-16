@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { httpsCallable } from 'firebase/functions';
+import { functionsEu } from '../firebase';
 import { useData } from '../context/DataContext';
 import {
   REPARTO,
@@ -518,6 +520,22 @@ export default function Reparto() {
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
   const [splitMethods, setSplitMethods] = useState({});
+  const [binanceLive, setBinanceLive] = useState(null);
+  const [syncingCrypto, setSyncingCrypto] = useState(false);
+
+  const fetchBinanceLive = useCallback(async () => {
+    try {
+      const fn = httpsCallable(functionsEu, 'getBinanceBalances');
+      const res = await fn();
+      setBinanceLive(res.data);
+    } catch {
+      // Silencioso en Reparto si aún no hay conexión o llaves
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBinanceLive();
+  }, [fetchBinanceLive]);
 
   const {
     balances,
@@ -728,6 +746,44 @@ export default function Reparto() {
     if (window.confirm('¿Borrar este movimiento entre cuentas?')) await deleteRepartoMov(id);
   }
 
+  const cryptoDiffs = useMemo(() => {
+    if (!binanceLive?.usd) return [];
+    return ['btc', 'eth', 'sol']
+      .map((coin) => {
+        const appVal = r2(Number(balances[coin] || 0));
+        const realVal = r2(Number(binanceLive.usd[coin] || 0));
+        const diff = r2(realVal - appVal);
+        return { coin, appVal, realVal, diff };
+      })
+      .filter((x) => Math.abs(x.diff) >= 0.05);
+  }, [binanceLive, balances]);
+
+  const cryptoDiffTotal = useMemo(
+    () => r2(cryptoDiffs.reduce((s, x) => s + x.diff, 0)),
+    [cryptoDiffs]
+  );
+
+  async function handleSyncCryptoPrices() {
+    if (!cryptoDiffs.length) return;
+    setSyncingCrypto(true);
+    try {
+      for (const x of cryptoDiffs) {
+        const isUp = x.diff > 0;
+        await addRepartoMov({
+          fecha: today,
+          de: isUp ? REPARTO_AJUSTE : x.coin,
+          a: isUp ? x.coin : REPARTO_AJUSTE,
+          monto: r2(Math.abs(x.diff)),
+          reponer: false,
+          nota: `Cuadre precio en vivo Binance (${x.coin.toUpperCase()} real ${formatMoney(x.realVal)})`,
+        });
+      }
+      await fetchBinanceLive();
+    } finally {
+      setSyncingCrypto(false);
+    }
+  }
+
   if (loading) return <div className="empty-state">Cargando datos…</div>;
 
   return (
@@ -781,7 +837,25 @@ export default function Reparto() {
         </div>
 
         <div className="card">
-          <div className="section-title">Saldos</div>
+          <div
+            className="section-title"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+          >
+            <span>Saldos</span>
+            {cryptoDiffs.length > 0 && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={handleSyncCryptoPrices}
+                disabled={syncingCrypto}
+                title="Iguala BTC, ETH y SOL al precio real en vivo de Binance (sin tocar USDT)"
+              >
+                {syncingCrypto
+                  ? 'Cuadrando cripto…'
+                  : `🔄 Cuadrar cripto (${cryptoDiffTotal > 0 ? '+' : ''}${formatMoney(cryptoDiffTotal)})`}
+              </button>
+            )}
+          </div>
           <div className="rep-sections">
             {REPARTO_SECTIONS.map((s) => (
               <div key={s.id} className={'rep-sec' + (s.id === 'pre' ? ' loan' : '')}>
@@ -794,12 +868,27 @@ export default function Reparto() {
                     <i style={{ width: Math.max(0, Math.min(100, (totals.pre / REPARTO.prestamoMeta) * 100)) + '%' }} />
                   </div>
                 )}
-                {REPARTO_ACCOUNTS.filter((a) => a.sec === s.id).map((a) => (
-                  <div key={a.id} className="rep-acc">
-                    <span>{a.label}</span>
-                    <span>{formatMoney(balances[a.id])}</span>
-                  </div>
-                ))}
+                {REPARTO_ACCOUNTS.filter((a) => a.sec === s.id).map((a) => {
+                  const liveVal = binanceLive?.usd && a.id in binanceLive.usd ? Number(binanceLive.usd[a.id]) : null;
+                  const liveDiff = liveVal !== null ? r2(liveVal - Number(balances[a.id] || 0)) : 0;
+                  return (
+                    <div key={a.id} className="rep-acc">
+                      <span>
+                        {a.label}
+                        {liveVal !== null && Math.abs(liveDiff) >= 0.05 && (
+                          <span
+                            className="text-muted"
+                            style={{ fontSize: 11, marginLeft: 6 }}
+                            title={`Real en Binance ahora: ${formatMoney(liveVal)}`}
+                          >
+                            (real {formatMoney(liveVal)})
+                          </span>
+                        )}
+                      </span>
+                      <span>{formatMoney(balances[a.id])}</span>
+                    </div>
+                  );
+                })}
                 {s.id === 'pre' && (
                   <>
                     <div className="rep-acc"><span>Falta para {formatMoney(REPARTO.prestamoMeta)}</span><span>{formatMoney(Math.max(0, REPARTO.prestamoMeta - totals.pre))}</span></div>
