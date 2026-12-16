@@ -55,6 +55,7 @@ function getSeason(d){
 const SC={peak:"#b8860b",mid:"#d97706",low:"#0ea5e9"};
 const SL={peak:"⭐ Alta",mid:"🟡 Media",low:"🟢 Baja"};
 function wifiPrice(d){const sp=boatSpecial(d);if(sp&&sp[2].wifi!=null)return sp[2].wifi;return getSeason(d)==="peak"?50:25;}
+const calcDeposit=(total)=>Math.ceil(Math.round(total*30)/500)*5;
 
 // ── APARTMENT PRICING ────────────────────────────────────────────────────────
 const aptSpecial=(d)=>d&&APT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
@@ -528,7 +529,7 @@ function App(){
   const eTotal=bf.extras.reduce((s,id)=>{if(id==="wifi"&&wifiUnavail)return s;const e=dynExtras.find(x=>x.id===id);return s+(e?e.price*e.qty:0);},0);
   const boatTot=boatTotal+eTotal;
   const grandTotal=(mode==="apt"?aptTot:0)+(mode==="boat"?boatTot:0)+(mode==="both"?aptTot+boatTot:0);
-  const grandDeposit=Math.ceil(grandTotal*.3);
+  const grandDeposit=calcDeposit(grandTotal);
 
   // ── PROMO CALCULATIONS ──────────────────────────────────────────────────────
   const activePromo = selectedPromo ? PROMOS[selectedPromo] : null;
@@ -566,7 +567,7 @@ function App(){
     const b=BOATS[bid]; return s+(bf.dates[bid]||[]).reduce((ss,ds)=>{const pr=b.price(ds,bf.pax[bid]);return ss+(pr?pr.p:0);},0);
   },0) : 0;
   const promoTotal = promoBasePrice + promoExtraNightPrice + promoExtraBoatTotal + nonPromoBoatTotal + eTotal;
-  const promoDeposit = Math.ceil(promoTotal * .3);
+  const promoDeposit = calcDeposit(promoTotal);
 
   const hasDates=bf.boats.length>0&&bf.boats.every(bid=>(bf.dates[bid]||[]).length>0);
 
@@ -905,7 +906,7 @@ function App(){
                             return<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[aptSeason(ds)]}}>{SL[aptSeason(ds)]}</span></span><span>${aptNightPrice(ds)}</span></div>;
                           })}
                           <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total {nights} noche{nights!==1?"s":""}</span><div className="ptnum bb">${aptTot} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
-                          <div className="dep">✓ Anticipo: ${Math.ceil(aptTot*.3)} USD (30%)</div>
+                          <div className="dep">✓ Anticipo: ${calcDeposit(aptTot)} USD (30%)</div>
                         </div>
                       )}
                       {aptAutoNote&&af.checkout===aptAutoNote&&(
@@ -1026,7 +1027,7 @@ function App(){
                           <div>
                             <div style={{fontSize:10,color:"rgba(255,255,255,.55)",letterSpacing:1,textTransform:"uppercase",marginBottom:3}}>Total a pagar</div>
                             <div className="bb" style={{fontSize:36,color:"#fff",lineHeight:1}}>${aptTot} <span style={{fontFamily:"Lato,sans-serif",fontSize:14,color:"rgba(255,255,255,.55)",fontWeight:400}}>USD</span></div>
-                            <div style={{fontSize:11,color:"#34d399",marginTop:4,fontWeight:700}}>Anticipo: ${Math.ceil(aptTot*.3)} USD (30%)</div>
+                            <div style={{fontSize:11,color:"#34d399",marginTop:4,fontWeight:700}}>Anticipo: ${calcDeposit(aptTot)} USD (30%)</div>
                           </div>
                           <img src={sm(IA1)} alt="" style={{width:70,height:70,objectFit:"cover",borderRadius:10,border:"2px solid rgba(255,255,255,.25)"}}/>
                         </div>
