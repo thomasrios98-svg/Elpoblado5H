@@ -184,7 +184,7 @@ PAYMENT_METHODS.forEach(function (m) {
 
 function getSyncBaseUrl_() {
   const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
-  return String(prop || 'https://elpoblado5h-finanzaz.web.app/api/sync').replace(/\/+$/, '');
+  return String(prop || 'https://syncbridge-tqo56nzbcq-uc.a.run.app').replace(/\/+$/, '');
 }
 
 function getSyncHeaders_() {

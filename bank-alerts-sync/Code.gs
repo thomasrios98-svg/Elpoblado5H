@@ -15,7 +15,7 @@
  *   ¡Listo! Se ejecuta automático cada 15 minutos.
  */
 
-const DEFAULT_SYNC_BRIDGE_URL = 'https://elpoblado5h-finanzaz.web.app/api/sync';
+const DEFAULT_SYNC_BRIDGE_URL = 'https://syncbridge-tqo56nzbcq-uc.a.run.app';
 
 function getSyncBaseUrl_() {
   const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
