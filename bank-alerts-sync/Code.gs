@@ -15,11 +15,22 @@
  *   ¡Listo! Se ejecuta automático cada 15 minutos.
  */
 
-const FIREBASE_PROJECT_ID = 'elpoblado5h-finanzaz';
-const FIRESTORE_BASE =
-  'https://firestore.googleapis.com/v1/projects/' +
-  FIREBASE_PROJECT_ID +
-  '/databases/(default)/documents';
+const DEFAULT_SYNC_BRIDGE_URL = 'https://elpoblado5h-finanzaz.web.app/api/sync';
+
+function getSyncBaseUrl_() {
+  const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
+  return String(prop || DEFAULT_SYNC_BRIDGE_URL).replace(/\/+$/, '');
+}
+
+function getSyncHeaders_() {
+  const secret = String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET') || '').trim();
+  if (!secret) {
+    throw new Error(
+      'Falta configurar SYNC_SECRET en Script Properties (Proyecto → Configuración del proyecto → Propiedades de la secuencia de comandos).'
+    );
+  }
+  return { 'X-Sync-Secret': secret };
+}
 
 function activarAlertasBancarias() {
   // Elimina triggers previos de esta función para no duplicar
@@ -256,13 +267,13 @@ function cleanText_(htmlOrText) {
 }
 
 function docExists_(col, id) {
-  const url = FIRESTORE_BASE + '/' + col + '/' + encodeURIComponent(id);
-  const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  const url = getSyncBaseUrl_() + '/' + col + '/' + encodeURIComponent(id);
+  const res = UrlFetchApp.fetch(url, { method: 'get', headers: getSyncHeaders_(), muteHttpExceptions: true });
   return res.getResponseCode() === 200;
 }
 
 function upsertBankAlert_(a) {
-  const url = FIRESTORE_BASE + '/bankAlerts/' + encodeURIComponent(a.id);
+  const url = getSyncBaseUrl_() + '/bankAlerts/' + encodeURIComponent(a.id);
   const fields = {
     bank: { stringValue: a.bank },
     accountHint: { stringValue: a.accountHint || a.bank },
@@ -280,6 +291,7 @@ function upsertBankAlert_(a) {
   const res = UrlFetchApp.fetch(url, {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({ fields: fields }),
     muteHttpExceptions: true,
   });

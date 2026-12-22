@@ -195,17 +195,31 @@ function parseZarpePdfText_(text, permitNo, isClosed) {
   };
 }
 
+function getSyncBaseUrl_() {
+  const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
+  return String(prop || 'https://elpoblado5h-finanzaz.web.app/api/sync').replace(/\/+$/, '');
+}
+
+function getSyncHeaders_() {
+  const secret = String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET') || '').trim();
+  if (!secret) {
+    throw new Error(
+      'Falta configurar SYNC_SECRET en Script Properties (Proyecto → Configuración del proyecto → Propiedades de la secuencia de comandos).'
+    );
+  }
+  return { 'X-Sync-Secret': secret };
+}
+
 function firestoreZarpeUrl_(id) {
-  return (
-    'https://firestore.googleapis.com/v1/projects/' +
-    ZARPES_CONFIG.FIREBASE_PROJECT_ID +
-    '/databases/(default)/documents/zarpes/' +
-    encodeURIComponent(id)
-  );
+  return getSyncBaseUrl_() + '/zarpes/' + encodeURIComponent(id);
 }
 
 function getFirestoreZarpe_(id) {
-  const res = UrlFetchApp.fetch(firestoreZarpeUrl_(id), { method: 'get', muteHttpExceptions: true });
+  const res = UrlFetchApp.fetch(firestoreZarpeUrl_(id), {
+    method: 'get',
+    headers: getSyncHeaders_(),
+    muteHttpExceptions: true,
+  });
   if (res.getResponseCode() !== 200) return null;
   return JSON.parse(res.getContentText() || '{}');
 }
@@ -215,6 +229,7 @@ function patchFirestoreZarpeClosed_(id, closed) {
   UrlFetchApp.fetch(firestoreZarpeUrl_(id) + '?updateMask.fieldPaths=zarpeClosed&updateMask.fieldPaths=updatedAt', {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({
       fields: {
         zarpeClosed: { booleanValue: Boolean(closed) },
@@ -230,6 +245,7 @@ function writeFirestoreZarpe_(z) {
   const res = UrlFetchApp.fetch(firestoreZarpeUrl_(z.id), {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({
       fields: {
         permitNo: { stringValue: z.permitNo },

@@ -1,7 +1,9 @@
 import { Suspense, lazy } from 'react';
 import { HashRouter, Routes, Route } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import Layout from './components/Layout';
+import LoginScreen from './components/LoginScreen';
 import Dashboard from './pages/Dashboard';
 import Movements from './pages/Movements';
 import Balances from './pages/Balances';
@@ -16,7 +18,13 @@ import ScheduledPayments from './pages/ScheduledPayments';
 // Reportes carga exceljs/jspdf, que son pesados: se separan en su propio chunk.
 const Reports = lazy(() => import('./pages/Reports'));
 
-export default function App() {
+function AuthenticatedApp() {
+  const { authorized, authLoading } = useAuth();
+
+  if (authLoading || !authorized) {
+    return <LoginScreen />;
+  }
+
   return (
     <DataProvider>
       <HashRouter>
@@ -44,5 +52,13 @@ export default function App() {
         </Layout>
       </HashRouter>
     </DataProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AuthenticatedApp />
+    </AuthProvider>
   );
 }

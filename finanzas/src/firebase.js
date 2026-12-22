@@ -1,11 +1,12 @@
 import { initializeApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
 
 // Reemplaza estos valores con la configuración de tu propio proyecto de Firebase
 // (Project Settings > General > Your apps > SDK setup and configuration).
 // Estos valores identifican el proyecto y NO son secretos: la seguridad real
-// se controla con las reglas de Firestore (ver firestore.rules).
+// se controla con Firebase Auth y las reglas de Firestore (ver firestore.rules).
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'REEMPLAZAR',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'REEMPLAZAR',
@@ -16,6 +17,7 @@ const firebaseConfig = {
 };
 
 export const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const functions = getFunctions(app);
 export const functionsEu = getFunctions(app, 'europe-west1');

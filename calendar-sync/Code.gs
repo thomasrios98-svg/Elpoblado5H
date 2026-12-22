@@ -103,15 +103,27 @@ function syncAzulANaranja() {
   runSync_(false);
 }
 
+function getSyncBaseUrl_() {
+  const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
+  return String(prop || 'https://elpoblado5h-finanzaz.web.app/api/sync').replace(/\/+$/, '');
+}
+
+function getSyncHeaders_() {
+  const secret = String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET') || '').trim();
+  if (!secret) {
+    throw new Error(
+      'Falta configurar SYNC_SECRET en Script Properties (Proyecto → Configuración del proyecto → Propiedades de la secuencia de comandos).'
+    );
+  }
+  return { 'X-Sync-Secret': secret };
+}
+
 /**
  * Ejecuta esto UNA SOLA VEZ para autorizar el permiso de conexión con Finanzas (UrlFetchApp).
  */
 function autorizarFinanzas() {
-  const url =
-    'https://firestore.googleapis.com/v1/projects/' +
-    CONFIG.FIREBASE_PROJECT_ID +
-    '/databases/(default)/documents/scheduledPayments?pageSize=1';
-  const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  const url = getSyncBaseUrl_() + '/scheduledPayments?pageSize=1';
+  const res = UrlFetchApp.fetch(url, { method: 'get', headers: getSyncHeaders_(), muteHttpExceptions: true });
   Logger.log('✅ Conexión a Finanzas autorizada. HTTP ' + res.getResponseCode());
   syncAzulANaranja();
 }
@@ -585,18 +597,15 @@ function crearRecordatoriosCasheaBidones() {
 
 function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNote) {
   const docId = 'sp_salida_' + kind + '_' + unit;
-  const base =
-    'https://firestore.googleapis.com/v1/projects/' +
-    CONFIG.FIREBASE_PROJECT_ID +
-    '/databases/(default)/documents/scheduledPayments/' +
-    encodeURIComponent(docId);
+  const base = getSyncBaseUrl_() + '/scheduledPayments/' + encodeURIComponent(docId);
+  const headers = getSyncHeaders_();
 
   let currentTotal = 0;
   let currentPaid = 0;
   let currentStatus = 'paid';
   let currentNote = '';
 
-  const getRes = UrlFetchApp.fetch(base, { method: 'get', muteHttpExceptions: true });
+  const getRes = UrlFetchApp.fetch(base, { method: 'get', headers: headers, muteHttpExceptions: true });
   if (getRes.getResponseCode() === 200) {
     const doc = JSON.parse(getRes.getContentText() || '{}');
     const f = doc.fields || {};
@@ -636,6 +645,7 @@ function incrementScheduledSalida_(unit, kind, title, category, addAmount, addNo
   const patchRes = UrlFetchApp.fetch(base, {
     method: 'patch',
     contentType: 'application/json',
+    headers: headers,
     payload: JSON.stringify({ fields: fields }),
     muteHttpExceptions: true,
   });

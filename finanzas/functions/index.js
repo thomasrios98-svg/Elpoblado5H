@@ -1,4 +1,4 @@
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
@@ -7,10 +7,29 @@ const crypto = require('node:crypto');
 admin.initializeApp();
 const db = admin.firestore();
 
+const ALLOWED_EMAILS = new Set(['thomasrios98@gmail.com']);
+const SYNC_COLLECTIONS = new Set(['movements', 'repartoMovs', 'scheduledPayments', 'zarpes', 'bankAlerts']);
+
 const anthropicApiKey = defineSecret('ANTHROPIC_API_KEY');
 const anthropicModel = defineString('ANTHROPIC_MODEL', { default: 'claude-sonnet-5' });
 const binanceApiKey = defineSecret('BINANCE_API_KEY');
 const binanceApiSecret = defineSecret('BINANCE_API_SECRET');
+const syncSecret = defineSecret('SYNC_SECRET');
+
+function requireOwner(request) {
+  const token = request.auth?.token;
+  const email = typeof token?.email === 'string' ? token.email.trim().toLowerCase() : '';
+  if (!request.auth || token?.email_verified !== true || !ALLOWED_EMAILS.has(email)) {
+    throw new HttpsError('permission-denied', 'Acceso restringido. Inicia sesión con la cuenta autorizada.');
+  }
+}
+
+function secretsEqual(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = crypto.createHash('sha256').update(String(provided)).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const MAX_QUESTION_LENGTH = 1000;
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
@@ -37,6 +56,7 @@ Reglas estrictas:
 exports.financialAssistant = onCall(
   { secrets: [anthropicApiKey], cors: true, timeoutSeconds: 60 },
   async (request) => {
+    requireOwner(request);
     const { question, history, context } = request.data || {};
 
     if (typeof question !== 'string' || !question.trim()) {
@@ -115,7 +135,8 @@ const BCV_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas: el BCV solo actualiza u
  * para no depender de la fuente externa en cada consulta y para poder servir
  * el último valor conocido si la fuente falla.
  */
-exports.getBcvEurRate = onCall({ cors: true, timeoutSeconds: 30 }, async () => {
+exports.getBcvEurRate = onCall({ cors: true, timeoutSeconds: 30 }, async (request) => {
+  requireOwner(request);
   const cacheRef = db.collection('exchangeRates').doc('bcv_eur');
   const snap = await cacheRef.get();
   const cached = snap.exists ? snap.data() : null;
@@ -205,7 +226,8 @@ exports.getBinanceBalances = onCall(
     cors: true,
     timeoutSeconds: 30,
   },
-  async () => {
+  async (request) => {
+    requireOwner(request);
     const apiKey = (binanceApiKey.value() || '').trim();
     const apiSecret = (binanceApiSecret.value() || '').trim();
     if (!apiKey || !apiSecret || apiKey === 'PENDIENTE' || apiSecret === 'PENDIENTE') {
@@ -313,6 +335,236 @@ exports.getBinanceBalances = onCall(
         'unavailable',
         err?.message || 'No se pudieron leer los saldos de Binance.'
       );
+    }
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Puente autenticado para Google Apps Script (Sheets, Alertas Bancos, Zarpes, Calendario)
+// Expuesto bajo https://elpoblado5h-finanzaz.web.app/api/sync/<coleccion>[/<docId>]
+// Requiere header `X-Sync-Secret` (o `Authorization: Bearer <secret>`) igual a `SYNC_SECRET`.
+// ---------------------------------------------------------------------------
+function decodeRestValue(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('nullValue' in v) return null;
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('timestampValue' in v) {
+    const d = new Date(v.timestampValue);
+    return Number.isNaN(d.getTime()) ? String(v.timestampValue) : admin.firestore.Timestamp.fromDate(d);
+  }
+  if ('arrayValue' in v) {
+    return Array.isArray(v.arrayValue?.values) ? v.arrayValue.values.map(decodeRestValue) : [];
+  }
+  if ('mapValue' in v) {
+    return decodeRestFields(v.mapValue?.fields || {});
+  }
+  return null;
+}
+
+function decodeRestFields(fields) {
+  const out = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [key, val] of Object.entries(fields)) {
+    out[key] = decodeRestValue(val);
+  }
+  return out;
+}
+
+function encodeRestValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'string') return { stringValue: v };
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return { nullValue: null };
+    return Number.isSafeInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  }
+  if (v instanceof admin.firestore.Timestamp || typeof v?.toDate === 'function') {
+    return { timestampValue: v.toDate().toISOString() };
+  }
+  if (v instanceof Date) {
+    return { timestampValue: v.toISOString() };
+  }
+  if (Array.isArray(v)) {
+    return { arrayValue: { values: v.map(encodeRestValue) } };
+  }
+  if (typeof v === 'object') {
+    return { mapValue: { fields: encodeRestFields(v) } };
+  }
+  return { stringValue: String(v) };
+}
+
+function encodeRestFields(obj) {
+  const fields = {};
+  if (!obj || typeof obj !== 'object') return fields;
+  for (const [key, val] of Object.entries(obj)) {
+    if (val === undefined) continue;
+    fields[key] = encodeRestValue(val);
+  }
+  return fields;
+}
+
+function extractSyncToken(req) {
+  const custom = (req.get('x-sync-secret') || '').trim();
+  if (custom) return custom;
+  const authHeader = (req.get('authorization') || '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return '';
+}
+
+function parseSyncRoute(rawPath) {
+  const cleaned = String(rawPath || '')
+    .replace(/^\/api\/sync(?=\/|$)/, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return { error: 'Ruta vacía.' };
+  const parts = cleaned.split('/');
+  if (parts.length > 2) return { error: 'Solo se permiten colecciones de primer nivel.' };
+  const col = decodeURIComponent(parts[0]);
+  if (!SYNC_COLLECTIONS.has(col)) return { error: `Colección no permitida: ${col}`, status: 403 };
+  if (parts.length === 1) return { col, docId: null };
+  const docId = decodeURIComponent(parts[1]);
+  if (!docId || docId.includes('/') || docId === '.' || docId === '..') {
+    return { error: 'ID de documento inválido.', status: 400 };
+  }
+  return { col, docId };
+}
+
+exports.syncBridge = onRequest(
+  {
+    region: 'us-central1',
+    secrets: [syncSecret],
+    cors: false,
+    timeoutSeconds: 60,
+  },
+  async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+
+    const expectedSecret = (syncSecret.value() || '').trim();
+    if (!expectedSecret || expectedSecret === 'PENDIENTE') {
+      res.status(503).json({ error: 'SYNC_SECRET no está configurado en Firebase Secrets.' });
+      return;
+    }
+
+    const providedSecret = extractSyncToken(req);
+    if (!secretsEqual(providedSecret, expectedSecret)) {
+      res.status(401).json({ error: 'No autorizado.' });
+      return;
+    }
+
+    let route;
+    try {
+      route = parseSyncRoute(req.path);
+    } catch {
+      res.status(400).json({ error: 'Ruta mal formada.' });
+      return;
+    }
+    if (route.error) {
+      res.status(route.status || 400).json({ error: route.error });
+      return;
+    }
+
+    const { col, docId } = route;
+    const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'elpoblado5h-finanzaz';
+    const docName = (id) => `projects/${projectId}/databases/(default)/documents/${col}/${id}`;
+    const parsedUrl = new URL(req.originalUrl || req.url || '/', 'https://localhost');
+
+    try {
+      if (req.method === 'GET' && !docId) {
+        const rawPageSize = Number(parsedUrl.searchParams.get('pageSize') || 300);
+        const pageSize = Number.isFinite(rawPageSize) ? Math.min(Math.max(Math.trunc(rawPageSize), 1), 500) : 300;
+        const pageToken = parsedUrl.searchParams.get('pageToken') || '';
+
+        let q = db.collection(col).orderBy(admin.firestore.FieldPath.documentId()).limit(pageSize + 1);
+        if (pageToken) q = q.startAfter(pageToken);
+
+        const snap = await q.get();
+        const hasMore = snap.docs.length > pageSize;
+        const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+        const documents = pageDocs.map((d) => ({
+          name: docName(d.id),
+          fields: encodeRestFields(d.data()),
+        }));
+        const body = { documents };
+        if (hasMore && pageDocs.length > 0) {
+          body.nextPageToken = pageDocs[pageDocs.length - 1].id;
+        }
+        res.status(200).json(body);
+        return;
+      }
+
+      if (!docId) {
+        res.status(405).json({ error: 'Se requiere ID de documento para este método.' });
+        return;
+      }
+
+      const docRef = db.collection(col).doc(docId);
+
+      if (req.method === 'GET') {
+        const snap = await docRef.get();
+        if (!snap.exists) {
+          res.status(404).json({ error: 'Documento no encontrado.' });
+          return;
+        }
+        res.status(200).json({
+          name: docName(snap.id),
+          fields: encodeRestFields(snap.data()),
+        });
+        return;
+      }
+
+      if (req.method === 'PATCH') {
+        let payload = req.body;
+        if (typeof payload === 'string') {
+          try {
+            payload = JSON.parse(payload);
+          } catch {
+            res.status(400).json({ error: 'JSON inválido.' });
+            return;
+          }
+        }
+        if (!payload || typeof payload !== 'object' || !payload.fields || typeof payload.fields !== 'object') {
+          res.status(400).json({ error: 'Falta objeto `fields` en el cuerpo.' });
+          return;
+        }
+
+        const decoded = decodeRestFields(payload.fields);
+        const maskPaths = parsedUrl.searchParams.getAll('updateMask.fieldPaths').filter(Boolean);
+
+        if (maskPaths.length > 0) {
+          const patch = {};
+          for (const key of maskPaths) {
+            if (Object.prototype.hasOwnProperty.call(decoded, key)) {
+              patch[key] = decoded[key];
+            } else {
+              patch[key] = admin.firestore.FieldValue.delete();
+            }
+          }
+          await docRef.set(patch, { merge: true });
+        } else {
+          await docRef.set(decoded);
+        }
+
+        res.status(200).json({
+          name: docName(docId),
+          fields: encodeRestFields(decoded),
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        await docRef.delete();
+        res.status(200).json({});
+        return;
+      }
+
+      res.status(405).json({ error: `Método no permitido: ${req.method}` });
+    } catch (err) {
+      logger.error(`Error en syncBridge (${req.method} ${col}/${docId || ''}):`, err);
+      res.status(500).json({ error: err?.message || 'Error interno en syncBridge.' });
     }
   }
 );
