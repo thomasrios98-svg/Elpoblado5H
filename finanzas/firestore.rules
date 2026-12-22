@@ -1,58 +1,55 @@
 rules_version = '2';
 
-// El sistema no tiene login (requisito del producto), por lo que estas reglas
-// no distinguen usuarios: cualquiera con la configuración de Firebase del
-// proyecto puede leer/escribir estas colecciones. La validación de forma de
-// abajo evita que se guarde basura, pero NO reemplaza autenticación. Si en el
-// futuro se agrega autenticación, restringe estas reglas por usuario/rol.
+// Acceso restringido únicamente al propietario autenticado con Google (Firebase Auth).
+// Las automatizaciones externas (Google Apps Script) escriben a través de la
+// Cloud Function `syncBridge` con Firebase Admin SDK y secreto `SYNC_SECRET`.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     match /movements/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidMovement(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidMovement(request.resource.data);
     }
 
     match /transfers/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidTransfer(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidTransfer(request.resource.data);
     }
 
     match /recurringPatterns/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidRecurringPattern(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidRecurringPattern(request.resource.data);
     }
 
     match /repartoMovs/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidRepartoMov(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidRepartoMov(request.resource.data);
     }
 
     match /scheduledPayments/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidScheduledPayment(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidScheduledPayment(request.resource.data);
     }
 
     match /zarpes/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidZarpe(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidZarpe(request.resource.data);
     }
 
     match /bankAlerts/{id} {
-      allow read: if true;
-      allow delete: if true;
-      allow create, update: if isValidBankAlert(request.resource.data);
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidBankAlert(request.resource.data);
     }
 
     match /{document=**} {
       allow read, write: if false;
     }
+  }
+
+  function isOwner() {
+    return request.auth != null
+      && request.auth.token.email_verified == true
+      && request.auth.token.email.lower() == 'thomasrios98@gmail.com';
   }
 
   function isDateString(v) {

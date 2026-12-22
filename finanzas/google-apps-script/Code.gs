@@ -73,12 +73,6 @@ REPARTO_ACCOUNTS.forEach(function (a) {
   REPARTO_ACCOUNT_LABEL_BY_ID[a.id] = a.label;
 });
 
-const FIRESTORE_REPARTO_BASE =
-  'https://firestore.googleapis.com/v1/projects/' +
-  CONFIG.FIREBASE_PROJECT_ID +
-  '/databases/(default)/documents/' +
-  CONFIG.REPARTO_COLLECTION;
-
 const PAGOS_HEADERS = [
   'ID',
   'Concepto',
@@ -110,12 +104,6 @@ const PCOL = {
   NOTE: 12,
   SYNC_STATUS: 13,
 };
-
-const FIRESTORE_PAGOS_BASE =
-  'https://firestore.googleapis.com/v1/projects/' +
-  CONFIG.FIREBASE_PROJECT_ID +
-  '/databases/(default)/documents/' +
-  CONFIG.PAGOS_COLLECTION;
 
 const HEADERS = [
   'ID',
@@ -194,11 +182,24 @@ PAYMENT_METHODS.forEach(function (m) {
   METHOD_LABEL_BY_ID[m.id] = m.label;
 });
 
-const FIRESTORE_BASE =
-  'https://firestore.googleapis.com/v1/projects/' +
-  CONFIG.FIREBASE_PROJECT_ID +
-  '/databases/(default)/documents/' +
-  CONFIG.COLLECTION;
+function getSyncBaseUrl_() {
+  const prop = PropertiesService.getScriptProperties().getProperty('SYNC_BRIDGE_URL');
+  return String(prop || 'https://syncbridge-tqo56nzbcq-uc.a.run.app').replace(/\/+$/, '');
+}
+
+function getSyncHeaders_() {
+  const secret = String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET') || '').trim();
+  if (!secret) {
+    throw new Error(
+      'Falta configurar SYNC_SECRET en Script Properties (usa el menú "El Poblado 5H → Configurar clave SYNC_SECRET" o Propiedades del proyecto).'
+    );
+  }
+  return { 'X-Sync-Secret': secret };
+}
+
+function syncCollectionUrl_(col) {
+  return getSyncBaseUrl_() + '/' + col;
+}
 
 /* ========================================================================== *
  *  MENÚ Y CONFIGURACIÓN INICIAL EN GOOGLE SHEETS                             *
@@ -214,8 +215,26 @@ function onOpen() {
     .addItem('4. Sincronizar pendientes ahora (Sheet → Firestore)', 'syncPendingNow')
     .addItem('5. Re-enviar todo a la web (Sheet → Firestore)', 'pushAllSheetToFirestore')
     .addSeparator()
+    .addItem('Configurar clave SYNC_SECRET', 'promptSyncSecret')
     .addItem('Desactivar sincronización automática', 'removeTriggers')
     .addToUi();
+}
+
+function promptSyncSecret() {
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt(
+    'Configurar SYNC_SECRET',
+    'Pega la clave SYNC_SECRET configurada en Firebase Secrets (se guarda de forma privada en Script Properties):',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const val = String(res.getResponseText() || '').trim();
+  if (!val) {
+    ui.alert('No se guardó ninguna clave porque el campo estaba vacío.');
+    return;
+  }
+  PropertiesService.getScriptProperties().setProperty('SYNC_SECRET', val);
+  ui.alert('SYNC_SECRET guardada correctamente.');
 }
 
 function setupSheet() {
@@ -939,13 +958,16 @@ function replaceAllRows_(ss, sheet, movements, source) {
 function firestoreListAll_() {
   const all = [];
   let pageToken = '';
+  const baseUrl = syncCollectionUrl_(CONFIG.COLLECTION);
+  const headers = getSyncHeaders_();
 
   do {
-    let url = FIRESTORE_BASE + '?pageSize=300';
+    let url = baseUrl + '?pageSize=300';
     if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
 
     const res = UrlFetchApp.fetch(url, {
       method: 'get',
+      headers: headers,
       muteHttpExceptions: true,
     });
     const code = res.getResponseCode();
@@ -1006,10 +1028,11 @@ function firestorePatch_(docId, mv, isNew) {
     })
     .join('&');
 
-  const url = FIRESTORE_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const url = syncCollectionUrl_(CONFIG.COLLECTION) + '/' + encodeURIComponent(docId) + '?' + query;
   const res = UrlFetchApp.fetch(url, {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({ fields: fields }),
     muteHttpExceptions: true,
   });
@@ -1022,9 +1045,10 @@ function firestorePatch_(docId, mv, isNew) {
 }
 
 function firestoreDelete_(docId) {
-  const url = FIRESTORE_BASE + '/' + encodeURIComponent(docId);
+  const url = syncCollectionUrl_(CONFIG.COLLECTION) + '/' + encodeURIComponent(docId);
   const res = UrlFetchApp.fetch(url, {
     method: 'delete',
+    headers: getSyncHeaders_(),
     muteHttpExceptions: true,
   });
   const code = res.getResponseCode();
@@ -1621,10 +1645,12 @@ function saveRepartoStateMap_(ss, map) {
 function firestoreListAllReparto_() {
   const all = [];
   let pageToken = '';
+  const baseUrl = syncCollectionUrl_(CONFIG.REPARTO_COLLECTION);
+  const headers = getSyncHeaders_();
   do {
-    let url = FIRESTORE_REPARTO_BASE + '?pageSize=300';
+    let url = baseUrl + '?pageSize=300';
     if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
-    const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+    const res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
     const code = res.getResponseCode();
     if (code < 200 || code >= 300) throw new Error('Firestore GET repartoMovs falló (' + code + ')');
     const data = JSON.parse(res.getContentText() || '{}');
@@ -1667,10 +1693,11 @@ function firestorePatchReparto_(docId, t, isNew) {
       return 'updateMask.fieldPaths=' + encodeURIComponent(p);
     })
     .join('&');
-  const url = FIRESTORE_REPARTO_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const url = syncCollectionUrl_(CONFIG.REPARTO_COLLECTION) + '/' + encodeURIComponent(docId) + '?' + query;
   const res = UrlFetchApp.fetch(url, {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({ fields: fields }),
     muteHttpExceptions: true,
   });
@@ -1680,8 +1707,8 @@ function firestorePatchReparto_(docId, t, isNew) {
 }
 
 function firestoreDeleteReparto_(docId) {
-  const url = FIRESTORE_REPARTO_BASE + '/' + encodeURIComponent(docId);
-  const res = UrlFetchApp.fetch(url, { method: 'delete', muteHttpExceptions: true });
+  const url = syncCollectionUrl_(CONFIG.REPARTO_COLLECTION) + '/' + encodeURIComponent(docId);
+  const res = UrlFetchApp.fetch(url, { method: 'delete', headers: getSyncHeaders_(), muteHttpExceptions: true });
   const code = res.getResponseCode();
   return (code >= 200 && code < 300) || code === 404;
 }
@@ -2060,10 +2087,12 @@ function savePagosStateMap_(ss, map) {
 function firestoreListAllPagos_() {
   const all = [];
   let pageToken = '';
+  const baseUrl = syncCollectionUrl_(CONFIG.PAGOS_COLLECTION);
+  const headers = getSyncHeaders_();
   do {
-    let url = FIRESTORE_PAGOS_BASE + '?pageSize=300';
+    let url = baseUrl + '?pageSize=300';
     if (pageToken) url += '&pageToken=' + encodeURIComponent(pageToken);
-    const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+    const res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
     const code = res.getResponseCode();
     if (code < 200 || code >= 300) throw new Error('Firestore GET scheduledPayments falló (' + code + ')');
     const data = JSON.parse(res.getContentText() || '{}');
@@ -2129,10 +2158,11 @@ function firestorePatchPago_(docId, p, isNew) {
       return 'updateMask.fieldPaths=' + encodeURIComponent(k);
     })
     .join('&');
-  const url = FIRESTORE_PAGOS_BASE + '/' + encodeURIComponent(docId) + '?' + query;
+  const url = syncCollectionUrl_(CONFIG.PAGOS_COLLECTION) + '/' + encodeURIComponent(docId) + '?' + query;
   const res = UrlFetchApp.fetch(url, {
     method: 'patch',
     contentType: 'application/json',
+    headers: getSyncHeaders_(),
     payload: JSON.stringify({ fields: fields }),
     muteHttpExceptions: true,
   });
@@ -2142,8 +2172,8 @@ function firestorePatchPago_(docId, p, isNew) {
 }
 
 function firestoreDeletePago_(docId) {
-  const url = FIRESTORE_PAGOS_BASE + '/' + encodeURIComponent(docId);
-  const res = UrlFetchApp.fetch(url, { method: 'delete', muteHttpExceptions: true });
+  const url = syncCollectionUrl_(CONFIG.PAGOS_COLLECTION) + '/' + encodeURIComponent(docId);
+  const res = UrlFetchApp.fetch(url, { method: 'delete', headers: getSyncHeaders_(), muteHttpExceptions: true });
   const code = res.getResponseCode();
   return (code >= 200 && code < 300) || code === 404;
 }

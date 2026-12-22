@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 
 const NAV_ITEMS = [
@@ -35,6 +36,30 @@ function NavItems({ onNavigate }) {
   );
 }
 
+function SidebarFooter({ onAction }) {
+  const { user, logout } = useAuth();
+  if (!user) return null;
+
+  return (
+    <div className="sidebar-footer">
+      <div className="sidebar-user" title={user.email || ''}>
+        {user.email}
+      </div>
+      <button
+        type="button"
+        className="nav-link"
+        onClick={() => {
+          onAction?.();
+          logout();
+        }}
+      >
+        <span aria-hidden="true">🔒</span>
+        Cerrar sesión
+      </button>
+    </div>
+  );
+}
+
 function ErrorBanner() {
   const { error } = useData();
   if (!error) return null;
@@ -55,7 +80,7 @@ function ErrorBanner() {
     >
       <strong>No se pudo conectar con la base de datos.</strong>{' '}
       {isPermissionDenied
-        ? 'Firestore está rechazando las lecturas/escrituras — revisa que las reglas de seguridad (firestore.rules) estén publicadas en la consola de Firebase.'
+        ? 'Firestore está rechazando las lecturas/escrituras — revisa que las reglas de seguridad (firestore.rules) estén publicadas y que hayas iniciado sesión con la cuenta autorizada.'
         : error.message}
     </div>
   );
@@ -74,6 +99,7 @@ export default function Layout({ children }) {
         <nav>
           <NavItems />
         </nav>
+        <SidebarFooter />
       </aside>
 
       {open && (
@@ -87,6 +113,7 @@ export default function Layout({ children }) {
             <nav>
               <NavItems onNavigate={() => setOpen(false)} />
             </nav>
+            <SidebarFooter onAction={() => setOpen(false)} />
           </aside>
         </>
       )}
