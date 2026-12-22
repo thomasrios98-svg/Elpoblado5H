@@ -71,7 +71,8 @@ export function AuthProvider({ children }) {
     setSigningIn(true);
     setAuthError('');
     try {
-      await setPersistence(auth, browserLocalPersistence);
+      // Llamar signInWithPopup de forma síncrona dentro del clic (sin await previo)
+      // para que iOS Safari no bloquee el popup como fuera de gesto del usuario.
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({
         prompt: 'select_account',

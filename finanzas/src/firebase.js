@@ -7,9 +7,18 @@ import { getFunctions } from 'firebase/functions';
 // (Project Settings > General > Your apps > SDK setup and configuration).
 // Estos valores identifican el proyecto y NO son secretos: la seguridad real
 // se controla con Firebase Auth y las reglas de Firestore (ver firestore.rules).
+const configuredAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'REEMPLAZAR';
+const runtimeHost = typeof window !== 'undefined' ? window.location.hostname : '';
+// En Firebase Hosting (.web.app), usar el mismo origen como authDomain evita el
+// bloqueo de sessionStorage por storage partitioning en iOS Safari.
+const authDomain =
+  runtimeHost.endsWith('.web.app') || runtimeHost.endsWith('.firebaseapp.com')
+    ? runtimeHost
+    : configuredAuthDomain;
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'REEMPLAZAR',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'REEMPLAZAR',
+  authDomain,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'REEMPLAZAR',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'REEMPLAZAR',
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || 'REEMPLAZAR',
