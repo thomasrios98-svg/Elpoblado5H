@@ -1,19 +1,40 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { endOfWeek, format, startOfWeek, subWeeks } from 'date-fns';
+import { endOfWeek, format, startOfMonth, startOfWeek, subWeeks } from 'date-fns';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useData } from '../context/DataContext';
 import PeriodPicker from '../components/PeriodPicker';
 import StatCard from '../components/StatCard';
 import { availableYears, computeThirdPartyReserve, computeThirdPartySummary, filterMovements } from '../lib/calculations';
 import { LIQUIDACION_CATEGORY, METHOD_LABELS, PAYMENT_METHODS } from '../lib/constants';
-import { formatDate, formatMoney, todayISO } from '../lib/format';
+import { MONTH_NAMES, formatDate, formatMoney, todayISO } from '../lib/format';
+import { downloadBebadaReportPDF, shareBebadaReportPDF } from '../lib/bebadaPdf';
+
+const CHART_COLORS = ['#0e7c86', '#1e3a5f', '#d97706', '#2f7d5f', '#6d4fc2', '#c0392b', '#0284c7', '#64748b'];
 
 export default function Bebada() {
   const { movements, transfers, scheduledPayments, addMovement, loading } = useData();
   const now = new Date();
-  const [scopeMode, setScopeMode] = useState('all'); // 'all' | 'this_week' | 'last_week' | 'monthly' | 'annual'
+  const [scopeMode, setScopeMode] = useState('all'); // 'all' | 'this_week' | 'last_week' | 'monthly' | 'annual' | 'custom'
   const [period, setPeriod] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
+  const [customRange, setCustomRange] = useState(() => ({
+    from: format(startOfMonth(new Date()), 'yyyy-MM-dd'),
+    to: todayISO(),
+  }));
   const [copied, setCopied] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfMsg, setPdfMsg] = useState('');
 
   const weekRange = useMemo(() => {
     const base = scopeMode === 'last_week' ? subWeeks(new Date(), 1) : new Date();
@@ -39,9 +60,14 @@ export default function Bebada() {
     if (scopeMode === 'this_week' || scopeMode === 'last_week') {
       return movements.filter((m) => (m.date || '') >= weekRange.from && (m.date || '') <= weekRange.to);
     }
+    if (scopeMode === 'custom') {
+      const from = customRange.from || '0000-01-01';
+      const to = customRange.to || '9999-12-31';
+      return movements.filter((m) => (m.date || '') >= from && (m.date || '') <= to);
+    }
     const f = scopeMode === 'monthly' ? period : { year: period.year };
     return filterMovements(movements, f);
-  }, [movements, scopeMode, period, weekRange]);
+  }, [movements, scopeMode, period, weekRange, customRange]);
 
   const summary = useMemo(() => computeThirdPartySummary(filtered, 'bebada'), [filtered]);
   const allTime = useMemo(() => computeThirdPartySummary(movements, 'bebada'), [movements]);
@@ -62,15 +88,91 @@ export default function Bebada() {
     [allTime.ownerDue, reserve.totalReserve]
   );
 
+  const periodMeta = useMemo(() => {
+    if (scopeMode === 'all') {
+      return { title: 'Acumulado total', slug: 'acumulado_total' };
+    }
+    if (scopeMode === 'this_week' || scopeMode === 'last_week') {
+      return {
+        title: `Semana ${formatDate(weekRange.from)} al ${formatDate(weekRange.to)}`,
+        slug: `semana_${weekRange.from}_al_${weekRange.to}`,
+      };
+    }
+    if (scopeMode === 'custom') {
+      const fromStr = customRange.from ? formatDate(customRange.from) : 'Inicio';
+      const toStr = customRange.to ? formatDate(customRange.to) : 'Hoy';
+      return {
+        title: `${fromStr} al ${toStr}`,
+        slug: `${customRange.from || 'inicio'}_al_${customRange.to || todayISO()}`,
+      };
+    }
+    if (scopeMode === 'monthly') {
+      const mName = MONTH_NAMES[(period.month || 1) - 1] || String(period.month);
+      const mPad = String(period.month).padStart(2, '0');
+      return { title: `${mName} ${period.year}`, slug: `${period.year}-${mPad}` };
+    }
+    return { title: `Año ${period.year}`, slug: String(period.year) };
+  }, [scopeMode, weekRange, customRange, period]);
+
+  const barChartData = useMemo(
+    () => [
+      { name: 'Facturación', monto: summary.grossIncome, color: '#1e3a5f' },
+      {
+        name: 'Diego + abonos',
+        monto: Math.round((summary.ownerShare + (summary.ownerReimbursements || 0)) * 100) / 100,
+        color: '#0e7c86',
+      },
+      { name: `Comisión ${summary.commissionPct}%`, monto: summary.commission, color: '#2f7d5f' },
+      { name: 'Gastos lancha', monto: summary.boatExpenses, color: '#c0392b' },
+    ],
+    [summary]
+  );
+
+  const canSharePdf = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  function getPdfPayload() {
+    return {
+      summary,
+      allTime,
+      reserve,
+      periodTitle: periodMeta.title,
+      showHistoricalNote: scopeMode !== 'all',
+      transferable: transferablePeriod,
+    };
+  }
+
+  function handleDownloadPdf() {
+    setPdfBusy(true);
+    setPdfMsg('');
+    try {
+      downloadBebadaReportPDF(getPdfPayload(), `Reporte_La_Bebada_${periodMeta.slug}.pdf`);
+      setPdfMsg('PDF descargado.');
+      setTimeout(() => setPdfMsg(''), 3000);
+    } catch (err) {
+      setPdfMsg('No se pudo generar el PDF: ' + (err?.message || String(err)));
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  async function handleSharePdf() {
+    setPdfBusy(true);
+    setPdfMsg('');
+    try {
+      const res = await shareBebadaReportPDF(getPdfPayload(), `Reporte_La_Bebada_${periodMeta.slug}.pdf`);
+      setPdfMsg(res === 'shared' ? 'PDF compartido.' : 'PDF descargado.');
+      setTimeout(() => setPdfMsg(''), 3000);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setPdfMsg('No se pudo compartir: ' + (err?.message || String(err)));
+      }
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   function buildWhatsAppText() {
-    const periodTitle =
-      scopeMode === 'all'
-        ? 'Acumulado total'
-        : scopeMode === 'this_week' || scopeMode === 'last_week'
-          ? `Semana ${formatDate(weekRange.from)} al ${formatDate(weekRange.to)}`
-          : scopeMode === 'monthly'
-            ? `${String(period.month).padStart(2, '0')}/${period.year}`
-            : `Año ${period.year}`;
+    const periodTitle = periodMeta.title;
     const lines = [
       `*Resumen La Bebada — ${periodTitle}*`,
       '',
@@ -182,7 +284,7 @@ export default function Bebada() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div className="btn-row" style={{ margin: 0 }}>
+          <div className="btn-row" style={{ margin: 0, flexWrap: 'wrap' }}>
             <button
               type="button"
               className={'btn small' + (scopeMode === 'all' ? '' : ' secondary')}
@@ -211,9 +313,43 @@ export default function Bebada() {
             >
               Mes / Año
             </button>
+            <button
+              type="button"
+              className={'btn small' + (scopeMode === 'custom' ? '' : ' secondary')}
+              onClick={() => setScopeMode('custom')}
+            >
+              Rango de fechas
+            </button>
           </div>
           {(scopeMode === 'monthly' || scopeMode === 'annual') && (
             <PeriodPicker mode={scopeMode} onModeChange={setScopeMode} value={period} onChange={setPeriod} years={years} />
+          )}
+          {scopeMode === 'custom' && (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                aria-label="Fecha desde"
+                value={customRange.from}
+                onChange={(e) => setCustomRange((r) => ({ ...r, from: e.target.value }))}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', fontSize: 13 }}
+              />
+              <span className="text-muted" style={{ fontSize: 12 }}>al</span>
+              <input
+                type="date"
+                aria-label="Fecha hasta"
+                value={customRange.to}
+                onChange={(e) => setCustomRange((r) => ({ ...r, to: e.target.value }))}
+                style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)', fontSize: 13 }}
+              />
+            </div>
+          )}
+          <button type="button" className="btn small" disabled={pdfBusy} onClick={handleDownloadPdf}>
+            {pdfBusy ? 'Generando…' : '📄 Reporte PDF'}
+          </button>
+          {canSharePdf && (
+            <button type="button" className="btn secondary small" disabled={pdfBusy} onClick={handleSharePdf}>
+              📤 Enviar PDF
+            </button>
           )}
         </div>
       </div>
@@ -227,6 +363,80 @@ export default function Bebada() {
           value={reserve.totalReserve > 0 ? transferablePeriod : summary.ownerDue}
           tone={(reserve.totalReserve > 0 ? transferablePeriod : summary.ownerDue) > 0 ? 'expense' : 'income'}
         />
+      </div>
+
+      <div className="grid cols-2" style={{ marginTop: 16 }}>
+        <div className="card">
+          <div className="section-title">Resumen visual — {periodMeta.title}</div>
+          <div style={{ width: '100%', height: 220 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={barChartData} layout="vertical" margin={{ top: 6, right: 20, left: 10, bottom: 6 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                <XAxis type="number" tickFormatter={(v) => `$${v}`} tick={{ fontSize: 11, fill: '#64748b' }} />
+                <YAxis type="category" dataKey="name" width={104} tick={{ fontSize: 12, fill: '#334155' }} />
+                <Tooltip formatter={(value) => formatMoney(value)} />
+                <Bar dataKey="monto" radius={[0, 6, 6, 0]} barSize={22}>
+                  {barChartData.map((entry) => (
+                    <Cell key={entry.name} fill={entry.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="section-title">Distribución de gastos por categoría</div>
+          {summary.expensesByCategory.length === 0 ? (
+            <div className="empty-state">Sin gastos registrados en este periodo.</div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ width: 190, height: 210, flexShrink: 0 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={summary.expensesByCategory}
+                      dataKey="amount"
+                      nameKey="category"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={48}
+                      outerRadius={78}
+                      paddingAngle={2}
+                    >
+                      {summary.expensesByCategory.map((c, idx) => (
+                        <Cell key={c.category} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(value) => formatMoney(value)} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div style={{ flex: 1, minWidth: 160, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {summary.expensesByCategory.map((c, idx) => (
+                  <div key={c.category} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5, gap: 8 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 2,
+                          backgroundColor: CHART_COLORS[idx % CHART_COLORS.length],
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <strong>{c.category}</strong>
+                    </span>
+                    <span className="text-muted" style={{ whiteSpace: 'nowrap' }}>
+                      {formatMoney(c.amount)} ({c.pctOfExpenses.toFixed(1)}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid cols-2" style={{ marginTop: 16 }}>
@@ -324,14 +534,27 @@ export default function Bebada() {
               )}
             </tbody>
           </table>
-          <div className="btn-row" style={{ marginTop: 12 }}>
+          <div className="btn-row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+            <button type="button" className="btn small" disabled={pdfBusy} onClick={handleDownloadPdf}>
+              {pdfBusy ? 'Generando PDF…' : '📄 Descargar PDF para Diego'}
+            </button>
+            {canSharePdf && (
+              <button type="button" className="btn secondary small" disabled={pdfBusy} onClick={handleSharePdf}>
+                📤 Compartir PDF
+              </button>
+            )}
             <button type="button" className="btn secondary small" onClick={copyWhatsApp}>
-              {copied ? '✓ Resumen copiado' : '📋 Copiar resumen para WhatsApp'}
+              {copied ? '✓ Texto copiado' : '📋 Copiar texto'}
             </button>
             <Link to="/movimientos" className="btn secondary small">
               + Registrar salida o gasto
             </Link>
           </div>
+          {pdfMsg && (
+            <p className="text-muted" style={{ fontSize: 12, marginTop: 8, marginBottom: 0 }}>
+              {pdfMsg}
+            </p>
+          )}
           {reserve.totalReserve > 0 && transferableAllTime <= 0 && allTime.ownerDue > 0 && (
             <p className="text-muted" style={{ fontSize: 12, marginTop: 10, marginBottom: 0 }}>
               Los <strong>{formatMoney(allTime.ownerDue)}</strong> en custodia quedan retenidos para cubrir los{' '}
