@@ -74,11 +74,14 @@ export default function Bebada() {
     const lines = [
       `*Resumen La Bebada — ${periodTitle}*`,
       '',
-      `• Facturación bruta (${summary.incomes.length} salida${summary.incomes.length === 1 ? '' : 's'}): ${formatMoney(summary.grossIncome)}`,
+      `• Facturación bruta (${summary.perSalida.tripCount} salida${summary.perSalida.tripCount === 1 ? '' : 's'}): ${formatMoney(summary.grossIncome)}`,
       `• Comisión gestión (${summary.commissionPct}%): -${formatMoney(summary.commission)}`,
       `• Parte propietario (${100 - summary.commissionPct}%): ${formatMoney(summary.ownerShare)}`,
+      ...(summary.ownerReimbursements > 0
+        ? [`• Abonos / cruces Diego (sin comisión): +${formatMoney(summary.ownerReimbursements)}`]
+        : []),
       `• Gastos de la lancha: -${formatMoney(summary.boatExpenses)}`,
-      `• Ganancia neta Diego: ${formatMoney(summary.ownerNet)}`,
+      `• Saldo neto Diego: ${formatMoney(summary.ownerNet)}`,
     ];
     if (summary.ownerPaid > 0) {
       lines.push(`• Pagos ya entregados: -${formatMoney(summary.ownerPaid)}`);
@@ -232,7 +235,7 @@ export default function Bebada() {
           <table>
             <tbody>
               <tr>
-                <td>Facturación bruta ({summary.incomes.length} cobro{summary.incomes.length === 1 ? '' : 's'})</td>
+                <td>Facturación bruta ({summary.perSalida.tripCount} cobro{summary.perSalida.tripCount === 1 ? '' : 's'})</td>
                 <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(summary.grossIncome)}</td>
               </tr>
               <tr>
@@ -243,6 +246,12 @@ export default function Bebada() {
                 <td>Parte de Diego ({100 - summary.commissionPct}%)</td>
                 <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(summary.ownerShare)}</td>
               </tr>
+              {summary.ownerReimbursements > 0 && (
+                <tr>
+                  <td>Abonos / cruces de Diego (sin comisión)</td>
+                  <td style={{ textAlign: 'right', fontWeight: 600 }}>+{formatMoney(summary.ownerReimbursements)}</td>
+                </tr>
+              )}
               <tr>
                 <td>Gastos de la lancha (marinos, gasolina, marina, mant.)</td>
                 <td style={{ textAlign: 'right', color: 'var(--expense)', fontWeight: 600 }}>-{formatMoney(summary.boatExpenses)}</td>
@@ -548,6 +557,11 @@ export default function Bebada() {
                     <td>{formatDate(item.mv.date)}</td>
                     <td>
                       {item.mv.description}
+                      {item.isReimbursement && (
+                        <span className="text-muted" style={{ fontSize: 11, marginLeft: 6 }}>
+                          (sin comisión)
+                        </span>
+                      )}
                       {item.mv.note && <div className="text-muted" style={{ fontSize: 12 }}>{item.mv.note}</div>}
                     </td>
                     <td>{METHOD_LABELS[item.mv.method] || item.mv.method}</td>

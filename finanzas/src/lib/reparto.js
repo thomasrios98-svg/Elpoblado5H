@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
-import { REPARTO, REPARTO_ACCOUNTS, isThirdPartyUnit, unitCommissionPct } from './constants.js';
+import { REPARTO, REPARTO_ACCOUNTS, isThirdPartyUnit, isThirdPartyReimbursement, unitCommissionPct } from './constants.js';
 
 const START_MS = Date.parse(REPARTO.start);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -238,6 +238,7 @@ export function allocate({
   pendingThirdPartyAdv = null,
   pendingBinance = null,
   date = null,
+  noCommission = false,
 }) {
   const world = worldOf(method);
   const noMin = { binanceDeferred: null, binanceDeferredTotal: 0, binanceReleased: null, binanceReleasedTotal: 0 };
@@ -247,8 +248,9 @@ export function allocate({
 
   // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo;
   // si adelantaste gastos de la lancha, se te reembolsan primero de la parte de Diego (80%).
+  // En reembolsos/cruces del propietario (`noCommission`), el 100% va a la cuenta de Diego sin comisión.
   if (isThirdPartyUnit(unit)) {
-    const commPct = unitCommissionPct(unit) || 20;
+    const commPct = noCommission ? 0 : (unitCommissionPct(unit) || 20);
     const commission = r2((base * commPct) / 100);
     const ownerShare = r2(base - commission);
     const { reimb, total: reimbTotal } = takeThirdPartyReimbursements(pendingThirdPartyAdv, ownerShare, world);
@@ -455,6 +457,7 @@ export function computeReparto(movements, repartoMovs) {
         pendingThirdPartyAdv: thirdPartyAdvAntes,
         pendingBinance: binanceAntes,
         date: mv.date,
+        noCommission: isThirdPartyReimbursement(mv),
       });
 
       if (res.thirdParty) {

@@ -20,6 +20,13 @@ export function unitCommissionPct(unitId) {
   return Number(UNIT_BY_ID[unitId]?.commissionPct || 0);
 }
 
+/** Detecta reembolsos, cruces o aportes del propietario en unidades de terceros (0% comisión). */
+export function isThirdPartyReimbursement(mv) {
+  if (!mv || mv.type !== 'income' || !isThirdPartyUnit(mv.unit)) return false;
+  if (mv.noCommission === true) return true;
+  return /\b(cruce|reembolso|abono\s+adelantos?|aporte\s+propietario)\b/i.test(mv.description || '');
+}
+
 export const PAYMENT_METHODS = [
   { id: 'pago_movil', label: 'Pago Móvil' },
   { id: 'zelle', label: 'Zelle' },

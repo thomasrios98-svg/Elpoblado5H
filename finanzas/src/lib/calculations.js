@@ -4,6 +4,7 @@ import {
   LIQUIDACION_CATEGORY,
   activeUnits,
   isThirdPartyUnit,
+  isThirdPartyReimbursement,
   unitCommissionPct,
 } from './constants.js';
 
@@ -13,7 +14,10 @@ const r2 = (v) => Math.round(v * 100) / 100;
 export function businessIncomeOf(mv) {
   if (mv.type !== 'income') return 0;
   const amt = Number(mv.amount || 0);
-  if (isThirdPartyUnit(mv.unit)) return r2((amt * unitCommissionPct(mv.unit)) / 100);
+  if (isThirdPartyUnit(mv.unit)) {
+    if (isThirdPartyReimbursement(mv)) return 0;
+    return r2((amt * unitCommissionPct(mv.unit)) / 100);
+  }
   return amt;
 }
 
@@ -192,6 +196,7 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
   let grossIncome = 0;
   let commission = 0;
   let ownerShare = 0;
+  let ownerReimbursements = 0;
   let boatExpenses = 0;
   let ownerPaid = 0;
 
@@ -203,15 +208,20 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
     }
     const mRow = byMethodMap.get(mKey);
     if (mv.type === 'income') {
-      const comm = r2((amt * commissionPct) / 100);
+      const isReimb = isThirdPartyReimbursement(mv);
+      const comm = isReimb ? 0 : r2((amt * commissionPct) / 100);
       const owner = r2(amt - comm);
-      grossIncome += amt;
-      commission += comm;
-      ownerShare += owner;
+      if (isReimb) {
+        ownerReimbursements += owner;
+      } else {
+        grossIncome += amt;
+        commission += comm;
+        ownerShare += owner;
+      }
       mRow.grossIncome = r2(mRow.grossIncome + amt);
       mRow.commission = r2(mRow.commission + comm);
       mRow.ownerShare = r2(mRow.ownerShare + owner);
-      incomes.push({ mv, gross: r2(amt), commission: comm, ownerShare: owner });
+      incomes.push({ mv, gross: r2(amt), commission: comm, ownerShare: owner, isReimbursement: isReimb });
     } else if (mv.type === 'expense') {
       if (mv.category === LIQUIDACION_CATEGORY) {
         ownerPaid += amt;
@@ -235,12 +245,13 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
   grossIncome = r2(grossIncome);
   commission = r2(commission);
   ownerShare = r2(ownerShare);
+  ownerReimbursements = r2(ownerReimbursements);
   boatExpenses = r2(boatExpenses);
   ownerPaid = r2(ownerPaid);
-  const ownerNet = r2(ownerShare - boatExpenses);
+  const ownerNet = r2(ownerShare + ownerReimbursements - boatExpenses);
   const ownerDue = r2(ownerNet - ownerPaid);
 
-  const tripCount = incomes.length;
+  const tripCount = incomes.filter((i) => !i.isReimbursement).length;
   const perSalida = {
     tripCount,
     avgGross: tripCount > 0 ? r2(grossIncome / tripCount) : 0,
@@ -269,6 +280,7 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
     grossIncome,
     commission,
     ownerShare,
+    ownerReimbursements,
     boatExpenses,
     ownerNet,
     ownerPaid,
