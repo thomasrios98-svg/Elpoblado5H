@@ -27,6 +27,13 @@ export function isThirdPartyReimbursement(mv) {
   return /\b(cruce|reembolso|abono\s+adelantos?|aporte\s+propietario)\b/i.test(mv.description || '');
 }
 
+/** Detecta cobros de paso directo (ej. lancha sustituta) que se quedan 100% en Operación sin repartir a Préstamo/Mant./Salario. */
+export function isPassThroughIncome(mv) {
+  if (!mv || mv.type !== 'income') return false;
+  if (mv.passThrough === true) return true;
+  return /\blancha\s+sustituta\b/i.test(mv.description || '');
+}
+
 export const PAYMENT_METHODS = [
   { id: 'pago_movil', label: 'Pago Móvil' },
   { id: 'zelle', label: 'Zelle' },

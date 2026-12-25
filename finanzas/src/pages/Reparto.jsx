@@ -557,7 +557,10 @@ export default function Reparto() {
     [movements, scheduledPayments, today]
   );
   const bebadaTransferable = Math.max(0, Math.round((thirdPartyDue - bebadaReserve.totalReserve) * 100) / 100);
-  const pending = incomes.filter((i) => !i.mv.repartido && i.mv.method !== 'efectivo').slice().reverse();
+  const pending = incomes
+    .filter((i) => !i.mv.repartido && i.mv.method !== 'efectivo' && !i.passThrough)
+    .slice()
+    .reverse();
   const needsRates = pending.some(
     (i) => i.mv.method === 'pago_movil' && !(i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number')
   );

@@ -1,5 +1,12 @@
 import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
-import { REPARTO, REPARTO_ACCOUNTS, isThirdPartyUnit, isThirdPartyReimbursement, unitCommissionPct } from './constants.js';
+import {
+  REPARTO,
+  REPARTO_ACCOUNTS,
+  isThirdPartyUnit,
+  isThirdPartyReimbursement,
+  isPassThroughIncome,
+  unitCommissionPct,
+} from './constants.js';
 
 const START_MS = Date.parse(REPARTO.start);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -239,11 +246,35 @@ export function allocate({
   pendingBinance = null,
   date = null,
   noCommission = false,
+  passThrough = false,
 }) {
   const world = worldOf(method);
   const noMin = { binanceDeferred: null, binanceDeferredTotal: 0, binanceReleased: null, binanceReleasedTotal: 0 };
   if (!(base > 0)) {
-    return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, ...noMin };
+    return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, passThrough: false, ...noMin };
+  }
+
+  // Cobros de paso directo (ej. lancha sustituta): 100% queda en la cuenta operativa del método
+  // para pagar al dueño de la lancha sustituta, sin repartir a Préstamo/Mantenimiento/Salario.
+  if (passThrough) {
+    const opsAcc =
+      world === 'bs'
+        ? 'banesco'
+        : world === 'efectivo'
+          ? 'efectivo'
+          : WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'].ops;
+    return {
+      asign: { [opsAcc]: r2(base) },
+      extra: 0,
+      world,
+      cashOwed: null,
+      comp: null,
+      compTotal: 0,
+      loanRepays: [],
+      thirdParty: null,
+      passThrough: true,
+      ...noMin,
+    };
   }
 
   // Unidades de terceros (ej. La Bebada): tu comisión (20%) va directo a Préstamo;
@@ -458,6 +489,7 @@ export function computeReparto(movements, repartoMovs) {
         pendingBinance: binanceAntes,
         date: mv.date,
         noCommission: isThirdPartyReimbursement(mv),
+        passThrough: isPassThroughIncome(mv),
       });
 
       if (res.thirdParty) {
