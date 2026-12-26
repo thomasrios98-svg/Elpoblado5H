@@ -12,6 +12,7 @@
  *      · Lancha Kichi    → "Salida Kichi"
  *      · Yamaha SX230    → "Salida Yamaha"
  *      · Luki Sea        → "Salida Luki Sea"
+ *      · La Bebada       → "Salida La Bebada"
  *  - Ignora eventos personales, recordatorios y mantenimiento.
  *  - Limpia nombres de clientes, notas y ubicación antes de escribir en el
  *    calendario Naranja (que es público para la web).
@@ -375,6 +376,10 @@ function buildCleanTitle_(rawTitle, rawDesc) {
   }
   if (/luki\s*sea/i.test(t)) {
     parts.push('Salida Luki Sea');
+    hasBoat = true;
+  }
+  if (/bebada/i.test(t)) {
+    parts.push('Salida La Bebada');
     hasBoat = true;
   }
 
