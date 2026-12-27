@@ -291,7 +291,7 @@ function PendingItem({ item, rates, autoSpentBs, onDone }) {
             />
             {autoSpentBs?.usd > 0 && (
               <span className="rep-hint">
-                Auto-descontado: {formatMoney(autoSpentBs.usd)} ({autoSpentBs.count} gasto{autoSpentBs.count === 1 ? '' : 's'} en Bs ya hechos)
+                Auto-descontado: {formatMoney(autoSpentBs.usd)} (ya usados de tu saldo en Bs)
               </span>
             )}
           </div>
@@ -467,7 +467,7 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
             />
             {autoSpentBs?.usd > 0 && (
               <span className="rep-hint">
-                Auto-descontado: {formatMoney(autoSpentBs.usd)} ({autoSpentBs.count} gasto{autoSpentBs.count === 1 ? '' : 's'} en Bs ya hechos)
+                Auto-descontado: {formatMoney(autoSpentBs.usd)} (ya usados de tu saldo en Bs)
               </span>
             )}
           </div>
@@ -675,38 +675,18 @@ export default function Reparto() {
     setDoneMsg(`Repartidos juntos (${items.length} cobros).`);
   }
 
+  // Calcula cuántos USD de los cobros pendientes en Pago Móvil ya NO están disponibles
+  // en la cuenta de Bolívares (porque ya se gastaron antes de repartirlos). Usar el saldo
+  // real de `balances.banesco` evita volver a descontar gastos del mismo día que ya fueron
+  // absorbidos en un reparto anterior.
   const pendingBsExpenses = useMemo(() => {
     const pendingBs = pending.filter((i) => i.mv.method === 'pago_movil');
-    if (pendingBs.length === 0) return { usd: 0, count: 0 };
-    const earliestDate = pendingBs.reduce((min, i) => ((i.mv.date || '') < min ? i.mv.date : min), pendingBs[0].mv.date || '');
-    const bsExps = movements.filter(
-      (m) =>
-        m.type === 'expense' &&
-        m.method === 'pago_movil' &&
-        m.category !== 'Diferencia cambiaria' &&
-        (m.date || '') >= earliestDate
-    );
-    const bsOuts = repartoMovs.filter(
-      (t) => t.de === 'banesco' && (t.fecha || '') >= earliestDate
-    );
-    // Descuenta entradas en custodia/ajustes a Bs (ej. cobros de lancha sustituta)
-    // para que un pago de paso directo no infle artificialmente los gastos en Bs.
-    const bsIns = repartoMovs.filter(
-      (t) => t.a === 'banesco' && (t.fecha || '') >= earliestDate
-    );
-    const netSpent = r2(
-      Math.max(
-        0,
-        bsExps.reduce((s, m) => s + Number(m.amount || 0), 0) +
-          bsOuts.reduce((s, t) => s + Number(t.monto || 0), 0) -
-          bsIns.reduce((s, t) => s + Number(t.monto || 0), 0)
-      )
-    );
+    if (pendingBs.length === 0) return { usd: 0 };
     const totalPendingBs = r2(pendingBs.reduce((s, i) => s + Number(i.mv.amount || 0), 0));
-    const shortfall = r2(Math.max(0, totalPendingBs - Math.max(0, Number(balances.banesco || 0))));
-    const usd = r2(Math.min(totalPendingBs, Math.max(netSpent, shortfall)));
-    return { usd, count: bsExps.length + bsOuts.length };
-  }, [pending, movements, repartoMovs, balances.banesco]);
+    const availableBs = Math.max(0, Number(balances.banesco || 0));
+    const usd = r2(Math.min(totalPendingBs, Math.max(0, totalPendingBs - availableBs)));
+    return { usd };
+  }, [pending, balances.banesco]);
 
   // Agrupa cobros pendientes propios del mismo método (ej. combo Apto 5H + Kichi en Pago Móvil)
   // para repartirlos en una sola transacción.
