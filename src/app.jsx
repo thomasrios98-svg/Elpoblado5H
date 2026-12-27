@@ -540,16 +540,27 @@ function App(){
   const togPending=(ds)=>setPendingDates(pd=>pd.includes(ds)?pd.filter(x=>x!==ds):[...pd,ds].sort());
 
   const allDates=[...new Set([...(bf.dates.kichi||[]),...(bf.dates.bebada||[]),...(bf.dates.yamaha||[])])];
+  const NO_EXTRAS_BOATS=["bebada"];
+  const extraEligibleBoats=bf.boats.filter(bid=>!NO_EXTRAS_BOATS.includes(bid));
+  const extraEligibleDates=[...new Set(extraEligibleBoats.flatMap(bid=>bf.dates[bid]||[]))];
+  const extraEligibleBoatDays=extraEligibleBoats.reduce((s,bid)=>s+(bf.dates[bid]||[]).length,0);
+  const hasBebadaOnly=bf.boats.length>0&&extraEligibleBoats.length===0;
+  const hasMixedBebada=bf.boats.includes("bebada")&&extraEligibleBoats.length>0;
+  const extraBoatNames=extraEligibleBoats.map(id=>BOATS[id].name).join(" y ");
   const wifiBlkDates=[...new Set([...NO_WIFI,...(gcBooked.wifi||[])])];
-  const wifiAvailDates=allDates.filter(d=>!wifiBlkDates.includes(d));
+  const wifiAvailDates=extraEligibleDates.filter(d=>!wifiBlkDates.includes(d));
   const wifiPartial=wifiAvailDates.length>0&&wifiAvailDates.length<allDates.length;
-  const wifiUnavail=allDates.length>0&&wifiAvailDates.length===0;
-  const maxWifi=wifiAvailDates.length>0?Math.max(...wifiAvailDates.map(d=>wifiPrice(d))):allDates.length>0?Math.max(...allDates.map(d=>wifiPrice(d))):25;
-  const boatDays=bf.boats.reduce((s,bid)=>s+(bf.dates[bid]||[]).length,0);
-  const wifiQty=wifiAvailDates.length||allDates.length;
-  const dynExtras=[{id:"wifi",label:"WiFi Starlink",price:maxWifi,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}`:null},{id:"cava",label:"Cava con Hielo",price:10,icon:"🧊",qty:boatDays}];
+  const wifiUnavail=hasBebadaOnly||(extraEligibleDates.length>0&&wifiAvailDates.length===0);
+  const cavaUnavail=hasBebadaOnly;
+  const maxWifi=wifiAvailDates.length>0?Math.max(...wifiAvailDates.map(d=>wifiPrice(d))):extraEligibleDates.length>0?Math.max(...extraEligibleDates.map(d=>wifiPrice(d))):25;
+  const wifiQty=wifiAvailDates.length||extraEligibleDates.length;
+  const dynExtras=[
+    {id:"wifi",label:"WiFi Starlink",price:maxWifi,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}${hasMixedBebada?` (${extraBoatNames})`:""}`:(hasMixedBebada?`Solo ${extraBoatNames}`:null)},
+    {id:"cava",label:"Cava con Hielo",price:10,icon:"🧊",qty:extraEligibleBoatDays,note:hasMixedBebada?`Solo ${extraBoatNames}`:null}
+  ];
+  const activeExtras=bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)&&!(id==="cava"&&cavaUnavail));
   const boatTotal=bf.boats.reduce((s,bid)=>{const b=BOATS[bid];return s+(bf.dates[bid]||[]).reduce((ss,ds)=>{const pr=b.price(ds,bf.pax[bid]);return ss+(pr?pr.p:0);},0);},0);
-  const eTotal=bf.extras.reduce((s,id)=>{if(id==="wifi"&&wifiUnavail)return s;const e=dynExtras.find(x=>x.id===id);return s+(e?e.price*e.qty:0);},0);
+  const eTotal=activeExtras.reduce((s,id)=>{const e=dynExtras.find(x=>x.id===id);return s+(e?e.price*e.qty:0);},0);
   const boatTot=boatTotal+eTotal;
   const grandTotal=(mode==="apt"?aptTot:0)+(mode==="boat"?boatTot:0)+(mode==="both"?aptTot+boatTot:0);
   const grandDeposit=calcDeposit(grandTotal);
@@ -633,8 +644,7 @@ function App(){
       });
       if(bf.cayos.length)msg+=`🏝 Cayos: ${bf.cayos.join(", ")}\n`;
       else msg+=`🏝 Cayos: Los escogeré el día del paseo con el marino\n`;
-      const ae=bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail));
-      if(ae.length)msg+=`➕ Extras: ${dynExtras.filter(e=>ae.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")}\n`;
+      if(activeExtras.length)msg+=`➕ Extras: ${dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")}\n`;
       if(!activePromo) msg+=`💰 Total lanchas: $${boatTot} USD\n`;
     }
     if(activePromo){
@@ -1405,12 +1415,12 @@ function App(){
                   {((boatStep===4&&mode==="boat")||(boatStep===2&&mode==="both"))&&(
                     <div>
                       <div className="ftitle bb">Servicios adicionales</div>
-                      <div className="fsub">Opcionales para las lanchas.</div>
+                      <div className="fsub">{hasBebadaOnly?"Por ahora La Bebada no cuenta con WiFi Starlink ni cava con hielo.":hasMixedBebada?`Opcionales disponibles para ${extraBoatNames} (La Bebada por ahora no incluye Starlink ni cava).`:"Opcionales para las lanchas."}</div>
                       <div className="ext-row" style={{marginTop:12}}>
-                        {dynExtras.map(e=>{const isWifi=e.id==="wifi",unavail=isWifi&&wifiUnavail,on=!unavail&&bf.extras.includes(e.id);return(
+                        {dynExtras.map(e=>{const unavail=(e.id==="wifi"&&wifiUnavail)||(e.id==="cava"&&cavaUnavail),on=!unavail&&bf.extras.includes(e.id);return(
                           <div key={e.id} className={`ext-item${on?" on":""}${unavail?" dis":""}`} style={{cursor:unavail?"not-allowed":"pointer",position:"relative"}} onClick={()=>!unavail&&togExt(e.id)}>
                             {unavail&&<div style={{position:"absolute",top:5,right:7,fontSize:9,color:"#ef4444",fontWeight:700}}>NO DISPONIBLE</div>}
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>${e.price}×{e.qty} {e.id==="cava"&&bf.boats.length>1?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoats.length>1?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
                             <div style={{width:20,height:20,borderRadius:"50%",border:`2px solid ${on?"#0ea5e9":"#e2e8f0"}`,background:on?"#0ea5e9":"transparent",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#fff",flexShrink:0}}>{on&&"✓"}</div>
                           </div>
                         );})}
@@ -1428,13 +1438,13 @@ function App(){
                           <div className="pr" style={{borderBottom:"1px solid #bae6fd",paddingBottom:6,marginBottom:6}}><span style={{fontWeight:700}}>🏠 Apartamento ({nights}n)</span><span>${aptTot}</span></div>
                         ))}
                         {bf.boats.map(bid=>{const b=BOATS[bid],dates=bf.dates[bid]||[];if(!dates.length)return null;return(<div key={bid}><div style={{fontSize:9,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",padding:"4px 0 2px"}}>⛵ {b.name}</div>{dates.map(ds=>{const pr=b.price(ds,bf.pax[bid]);return pr?<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)]}}>{SL[getSeason(ds)]}</span></span><span>${pr.p}</span></div>:null;})}</div>);})}
-                        {bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)).map(id=>{const e=dynExtras.find(x=>x.id===id);return e?<div key={id} className="pr"><span>{e.label}×{e.qty}{e.note?` (${e.note})`:""}</span><span>${e.price*e.qty}</span></div>:null;})}
+                        {activeExtras.map(id=>{const e=dynExtras.find(x=>x.id===id);return e?<div key={id} className="pr"><span>{e.label}×{e.qty}{e.note?` (${e.note})`:""}</span><span>${e.price*e.qty}</span></div>:null;})}
                         <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total</span><div className="ptnum bb">${activePromo?promoTotal:grandTotal} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
                         <div className="dep">✓ Anticipo: ${activePromo?promoDeposit:grandDeposit} USD (30%)</div>
                       </div>
                       <div style={{display:"flex",justifyContent:"space-between",marginTop:8}}>
                         <button className="btn-back" onClick={()=>mode==="boat"?setBoatStep(3):setBoatStep(1)}>← Atrás</button>
-                        <button className="btn-next" onClick={()=>{track("boat_extras_selected",{booking_type:mode,extras:bf.extras.length});mode==="boat"?setBoatStep(5):setBoatStep(3);}}>Siguiente →</button>
+                        <button className="btn-next" onClick={()=>{track("boat_extras_selected",{booking_type:mode,extras:activeExtras.length});mode==="boat"?setBoatStep(5):setBoatStep(3);}}>Siguiente →</button>
                       </div>
                     </div>
                   )}
@@ -1489,7 +1499,7 @@ function App(){
                           );
                         })}
                         {[["🏝","Cayos",bf.cayos.length>0?bf.cayos.join(" → "):"Los escogeré el día del paseo con el marino"],
-                          ...(bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)).length?[["➕","Extras",dynExtras.filter(e=>bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)).includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")]]:[]),
+                          ...(activeExtras.length?[["➕","Extras",dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")]]:[]),
                           ["👤","Nombre",nombre],["📞","Teléfono",telefono],...(cedula?[["🪪","Documento",cedula]]:[]),
                           ...(notas?[["📝","Notas",notas]]:[])
                         ].map(([ic,lb,val])=>(
