@@ -689,12 +689,24 @@ export default function Reparto() {
     const bsOuts = repartoMovs.filter(
       (t) => t.de === 'banesco' && (t.fecha || '') >= earliestDate
     );
-    const usd = r2(
-      bsExps.reduce((s, m) => s + Number(m.amount || 0), 0) +
-        bsOuts.reduce((s, t) => s + Number(t.monto || 0), 0)
+    // Descuenta entradas en custodia/ajustes a Bs (ej. cobros de lancha sustituta)
+    // para que un pago de paso directo no infle artificialmente los gastos en Bs.
+    const bsIns = repartoMovs.filter(
+      (t) => t.a === 'banesco' && (t.fecha || '') >= earliestDate
     );
+    const netSpent = r2(
+      Math.max(
+        0,
+        bsExps.reduce((s, m) => s + Number(m.amount || 0), 0) +
+          bsOuts.reduce((s, t) => s + Number(t.monto || 0), 0) -
+          bsIns.reduce((s, t) => s + Number(t.monto || 0), 0)
+      )
+    );
+    const totalPendingBs = r2(pendingBs.reduce((s, i) => s + Number(i.mv.amount || 0), 0));
+    const shortfall = r2(Math.max(0, totalPendingBs - Math.max(0, Number(balances.banesco || 0))));
+    const usd = r2(Math.min(totalPendingBs, Math.max(netSpent, shortfall)));
     return { usd, count: bsExps.length + bsOuts.length };
-  }, [pending, movements, repartoMovs]);
+  }, [pending, movements, repartoMovs, balances.banesco]);
 
   // Agrupa cobros pendientes propios del mismo método (ej. combo Apto 5H + Kichi en Pago Móvil)
   // para repartirlos en una sola transacción.
@@ -721,6 +733,34 @@ export default function Reparto() {
         : entry
     );
   }, [pending, splitMethods]);
+
+  // Reparte el auto-descuento de gastos en Bs una sola vez entre tarjetas de Pago Móvil
+  // (priorizando cobros propios sobre unidades de terceros como La Bebada) sin duplicarlo.
+  const autoSpentByKey = useMemo(() => {
+    const map = {};
+    let rem = pendingBsExpenses.usd;
+    if (!(rem > 0)) return map;
+    const bsEntries = pendingDisplay
+      .filter((e) => (e.kind === 'group' ? e.method === 'pago_movil' : e.item.mv.method === 'pago_movil'))
+      .sort((a, b) => {
+        const aThird = a.kind === 'single' && Boolean(a.item.thirdParty) ? 1 : 0;
+        const bThird = b.kind === 'single' && Boolean(b.item.thirdParty) ? 1 : 0;
+        return aThird - bThird;
+      });
+    for (const e of bsEntries) {
+      if (!(rem > 0)) break;
+      const cap =
+        e.kind === 'group'
+          ? r2(e.items.reduce((s, i) => s + Number(i.mv.amount || 0), 0))
+          : r2(Number(e.item.mv.amount || 0));
+      const take = r2(Math.min(rem, cap));
+      if (take > 0) {
+        map[e.key] = { usd: take, count: pendingBsExpenses.count };
+        rem = r2(rem - take);
+      }
+    }
+    return map;
+  }, [pendingDisplay, pendingBsExpenses]);
 
   const canReponer = mv.de !== REPARTO_AJUSTE && ACC_SEC[mv.de] && ACC_SEC[mv.a] && ACC_SEC[mv.de] !== ACC_SEC[mv.a];
 
@@ -798,7 +838,7 @@ export default function Reparto() {
                   items={entry.items}
                   method={entry.method}
                   rates={rates}
-                  autoSpentBs={entry.method === 'pago_movil' ? pendingBsExpenses : null}
+                  autoSpentBs={entry.method === 'pago_movil' ? autoSpentByKey[entry.key] || null : null}
                   onDoneGroup={markGroupDone}
                   onSplit={() => setSplitMethods((s) => ({ ...s, [entry.method]: true }))}
                 />
@@ -807,7 +847,7 @@ export default function Reparto() {
                   key={entry.key}
                   item={entry.item}
                   rates={rates}
-                  autoSpentBs={entry.item.mv.method === 'pago_movil' ? pendingBsExpenses : null}
+                  autoSpentBs={entry.item.mv.method === 'pago_movil' ? autoSpentByKey[entry.key] || null : null}
                   onDone={markDone}
                 />
               )
