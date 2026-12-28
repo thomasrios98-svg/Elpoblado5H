@@ -42,6 +42,26 @@ function formatPaySources(sources) {
   return sources.map((s) => `${s.label} (${formatMoney(s.amount)})`).join(' + ');
 }
 
+/** Separa lo acumulado hasta ayer vs las salidas del día de hoy en acumuladores de salidas (marino/muelle/gasolina). */
+function splitTodaySalida(item, todayStr) {
+  const isSalida = Boolean(item?.salidaKind) || /^sp_salida_(marino|muelle|gasolina)_/.test(item?.id || '');
+  if (!isSalida || !todayStr || !item?.note || !(item.remaining > 0)) {
+    return { hasToday: false, todayAmt: 0, prevAmt: item?.remaining || 0 };
+  }
+  const escaped = todayStr.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const re = new RegExp(`(?:(\\d+)\\s+(?:salidas?|toques?)\\s*\\()?${escaped}[^$]{0,28}\\$([0-9]+(?:\\.[0-9]+)?)`, 'gi');
+  let sum = 0;
+  let m;
+  while ((m = re.exec(item.note)) !== null) {
+    const qty = m[1] ? Number(m[1]) : 1;
+    const unitAmt = Number(m[2] || 0);
+    if (unitAmt > 0) sum += qty * unitAmt;
+  }
+  const todayAmt = Math.round(Math.min(item.remaining, sum) * 100) / 100;
+  const prevAmt = Math.round(Math.max(0, item.remaining - todayAmt) * 100) / 100;
+  return { hasToday: todayAmt > 0, todayAmt, prevAmt };
+}
+
 function ReadinessBadge({ item }) {
   const srcText = formatPaySources(item.paySources);
   if (item.readiness === 'ready') {
@@ -435,7 +455,9 @@ export default function ScheduledPayments() {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {evalRes.items.map((item) => (
+            {evalRes.items.map((item) => {
+              const todaySplit = splitTodaySalida(item, today);
+              return (
               <div key={item.id} className="rep-pending" style={{ margin: 0 }}>
                 <div className="rep-sec-head" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <div>
@@ -456,6 +478,21 @@ export default function ScheduledPayments() {
                     <ReadinessBadge item={item} />
                   </div>
                 </div>
+
+                {todaySplit.hasToday && (
+                  <div className="rep-note warn" style={{ marginTop: 6, marginBottom: 4, padding: '6px 10px', fontSize: 12 }}>
+                    {todaySplit.prevAmt > 0 ? (
+                      <>
+                        📅 <strong>Hasta ayer: {formatMoney(todaySplit.prevAmt)}</strong> · Incluye salida de hoy ({formatDate(today)}):{' '}
+                        <strong>{formatMoney(todaySplit.todayAmt)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        📅 Corresponde solo a la salida de <strong>hoy ({formatDate(today)}): {formatMoney(todaySplit.todayAmt)}</strong> (semana anterior al día)
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {item.paidAmount > 0 && (
                   <div className="text-muted" style={{ fontSize: 12, marginTop: 4 }}>
@@ -569,6 +606,24 @@ export default function ScheduledPayments() {
                           value={payForm.amount}
                           onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))}
                         />
+                        {todaySplit.hasToday && todaySplit.prevAmt > 0 && (
+                          <div className="btn-row" style={{ marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              onClick={() => setPayForm((f) => ({ ...f, amount: todaySplit.prevAmt.toFixed(2) }))}
+                            >
+                              Solo hasta ayer ({formatMoney(todaySplit.prevAmt)})
+                            </button>
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              onClick={() => setPayForm((f) => ({ ...f, amount: item.remaining.toFixed(2) }))}
+                            >
+                              Total con hoy ({formatMoney(item.remaining)})
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div className="field">
                         <label>Método de pago</label>
@@ -625,7 +680,8 @@ export default function ScheduledPayments() {
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

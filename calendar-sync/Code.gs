@@ -42,6 +42,9 @@ const CONFIG = {
   // Sincronización automática de gastos de salida (marino, muelle, gasolina) → Finanzas (Firestore)
   FIREBASE_PROJECT_ID: 'elpoblado5h-finanzaz',
   SALIDA_AUTO_START: '2026-12-08',
+  // Hora local (VET, 24h) a partir de la cual se suman las salidas del día de hoy.
+  // Antes del mediodía (12:00 PM) solo cuenta hasta ayer, para no mezclar el lunes con la semana anterior.
+  SALIDA_AUTO_CUTOFF_HOUR: 12,
   PERSONAL_OUTING_REGEX: /\b(thomas|papi|nelson)\b/i,
 };
 
@@ -449,6 +452,12 @@ const SALIDA_COSTS = {
  */
 function syncSalidasToFinanzas_(blueEvents, tz, now) {
   const todayStr = formatDateYmd_(now, tz);
+  const currentHour = Number(Utilities.formatDate(now, tz, 'H'));
+  const cutoffHour = Number(CONFIG.SALIDA_AUTO_CUTOFF_HOUR || 12);
+  const maxDateStr =
+    currentHour >= cutoffHour
+      ? todayStr
+      : formatDateYmd_(new Date(now.getTime() - 24 * 60 * 60 * 1000), tz);
   const props = PropertiesService.getScriptProperties();
   let processed = {};
   try {
@@ -480,7 +489,7 @@ function syncSalidasToFinanzas_(blueEvents, tz, now) {
     const dayStrings = getEventDayStrings_(start, end, isAllDay, tz);
 
     dayStrings.forEach(function (dateStr) {
-      if (dateStr < CONFIG.SALIDA_AUTO_START || dateStr > todayStr) return;
+      if (dateStr < CONFIG.SALIDA_AUTO_START || dateStr > maxDateStr) return;
 
       boats.forEach(function (unit) {
         const key = dateStr + '|' + unit;
