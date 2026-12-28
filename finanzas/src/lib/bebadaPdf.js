@@ -469,15 +469,21 @@ export function buildBebadaReportPDF({
     autoTable(doc, {
       startY: y + 2.5,
       margin: { left: margin, right: margin },
-      head: [['Fecha', 'Descripción', 'Método', 'Bruto', 'Comisión', 'Diego']],
-      body: summary.incomes.map((item) => [
-        formatDate(item.mv.date),
-        item.isReimbursement ? `${item.mv.description} (sin comisión)` : item.mv.description,
-        METHOD_LABELS[item.mv.method] || item.mv.method || '-',
-        moneyStr(item.gross),
-        moneyStr(item.commission),
-        moneyStr(item.ownerShare),
-      ]),
+      head: [['Fecha', 'Descripción', 'Método', 'Neto USD', 'Comisión', 'Diego']],
+      body: summary.incomes.map((item) => {
+        let desc = item.isReimbursement ? `${item.mv.description} (sin comisión)` : item.mv.description;
+        if (item.fxLoss >= 0.01) {
+          desc += ` (BCV ${moneyStr(item.rawGross)} → neto USDT ${moneyStr(item.gross)})`;
+        }
+        return [
+          formatDate(item.mv.date),
+          desc,
+          METHOD_LABELS[item.mv.method] || item.mv.method || '-',
+          moneyStr(item.gross),
+          moneyStr(item.commission),
+          moneyStr(item.ownerShare),
+        ];
+      }),
       theme: 'striped',
       styles: { fontSize: 8, cellPadding: 2, textColor: DARK, lineColor: BORDER, lineWidth: 0.15 },
       headStyles: { fillColor: TEAL, textColor: [255, 255, 255], fontStyle: 'bold' },

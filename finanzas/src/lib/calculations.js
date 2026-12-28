@@ -10,13 +10,23 @@ import {
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
-/** Ingreso real para El Poblado 5H (en unidades de terceros solo cuenta la comisión). */
+/** Monto neto real en USD/USDT tras conversión de Pago Móvil (Bs → Binance) si ya se repartió. */
+export function effectiveThirdPartyAmount(mv) {
+  const amt = Number(mv?.amount || 0);
+  if (mv?.method === 'pago_movil' && mv.reparto && typeof mv.reparto.usdtNet === 'number') {
+    return r2(mv.reparto.usdtNet + (mv.reparto.keepUsd || 0));
+  }
+  return r2(amt);
+}
+
+/** Ingreso real para El Poblado 5H (en unidades de terceros solo cuenta la comisión sobre el monto neto real). */
 export function businessIncomeOf(mv) {
   if (mv.type !== 'income') return 0;
   const amt = Number(mv.amount || 0);
   if (isThirdPartyUnit(mv.unit)) {
     if (isThirdPartyReimbursement(mv)) return 0;
-    return r2((amt * unitCommissionPct(mv.unit)) / 100);
+    const eff = effectiveThirdPartyAmount(mv);
+    return r2((eff * unitCommissionPct(mv.unit)) / 100);
   }
   return amt;
 }
@@ -209,19 +219,22 @@ export function computeThirdPartySummary(movements, unitId = 'bebada') {
     const mRow = byMethodMap.get(mKey);
     if (mv.type === 'income') {
       const isReimb = isThirdPartyReimbursement(mv);
-      const comm = isReimb ? 0 : r2((amt * commissionPct) / 100);
-      const owner = r2(amt - comm);
+      const rawGross = r2(amt);
+      const netAmt = effectiveThirdPartyAmount(mv);
+      const fxLoss = r2(Math.max(0, rawGross - netAmt));
+      const comm = isReimb ? 0 : r2((netAmt * commissionPct) / 100);
+      const owner = r2(netAmt - comm);
       if (isReimb) {
         ownerReimbursements += owner;
       } else {
-        grossIncome += amt;
+        grossIncome += netAmt;
         commission += comm;
         ownerShare += owner;
       }
-      mRow.grossIncome = r2(mRow.grossIncome + amt);
+      mRow.grossIncome = r2(mRow.grossIncome + netAmt);
       mRow.commission = r2(mRow.commission + comm);
       mRow.ownerShare = r2(mRow.ownerShare + owner);
-      incomes.push({ mv, gross: r2(amt), commission: comm, ownerShare: owner, isReimbursement: isReimb });
+      incomes.push({ mv, gross: netAmt, rawGross, fxLoss, commission: comm, ownerShare: owner, isReimbursement: isReimb });
     } else if (mv.type === 'expense') {
       if (mv.category === LIQUIDACION_CATEGORY) {
         ownerPaid += amt;

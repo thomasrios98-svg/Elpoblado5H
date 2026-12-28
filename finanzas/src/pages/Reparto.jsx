@@ -11,6 +11,7 @@ import {
   REPARTO_AJUSTE,
   UNIT_LABELS,
   METHOD_LABELS,
+  isThirdPartyUnit,
 } from '../lib/constants';
 import { formatMoney, formatDate, todayISO } from '../lib/format';
 import { computeThirdPartyReserve } from '../lib/calculations';
@@ -602,7 +603,9 @@ export default function Reparto() {
           usdtNet: conv.usdtNet,
         },
       });
-      if (conv.perdida >= 0.01) {
+      // En unidades de terceros (La Bebada), la diferencia cambiaria Bs → USDT ya se
+      // refleja dividiendo 80/20 sobre los USDT netos recibidos; no debe cargarse como gasto general propio.
+      if (conv.perdida >= 0.01 && !isThirdPartyUnit(m.unit)) {
         await addMovement({
           type: 'expense',
           date: m.date,

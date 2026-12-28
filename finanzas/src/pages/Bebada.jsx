@@ -788,7 +788,14 @@ export default function Bebada() {
                       {item.mv.note && <div className="text-muted" style={{ fontSize: 12 }}>{item.mv.note}</div>}
                     </td>
                     <td>{METHOD_LABELS[item.mv.method] || item.mv.method}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(item.gross)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {formatMoney(item.gross)}
+                      {item.fxLoss >= 0.01 && (
+                        <div className="text-muted" style={{ fontSize: 11, fontWeight: 400 }}>
+                          BCV {formatMoney(item.rawGross)} · cambio -{formatMoney(item.fxLoss)}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ textAlign: 'right', color: 'var(--income)', fontWeight: 600 }}>{formatMoney(item.commission)}</td>
                     <td style={{ textAlign: 'right' }}>{formatMoney(item.ownerShare)}</td>
                   </tr>
