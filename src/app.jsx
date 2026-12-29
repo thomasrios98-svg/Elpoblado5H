@@ -548,18 +548,63 @@ function App(){
   const togExt=(id)=>setBf(f=>({...f,extras:f.extras.includes(id)?f.extras.filter(x=>x!==id):[...f.extras,id]}));
   const setPax=(bid,v)=>setBf(f=>({...f,pax:{...f.pax,[bid]:v}}));
   const BOAT_IDS=["kichi","bebada","yamaha"];
+  const TOTAL_FLEET_CAP=BOAT_IDS.reduce((s,id)=>s+BOATS[id].capacity,0); // 7 + 7 + 9 = 23
   const blkByBoat={
     kichi:[...(BOOKED.kichi||[]),...(gcBooked.kichi||[])],
     bebada:[...(BOOKED.bebada||[]),...(gcBooked.bebada||[])],
     yamaha:[...(BOOKED.yamaha||[]),...(gcBooked.yamaha||[])],
   };
-  const isCombo=boatPax>9;
-  const validPairs=[["kichi","yamaha"],["bebada","yamaha"],...(boatPax<=14?[["kichi","bebada"]]:[])];
-  const availPairsFor=(ds)=>validPairs.filter(([a,b])=>!blkByBoat[a].includes(ds)&&!blkByBoat[b].includes(ds));
-  const pairSplit=(a,b)=>{const pA=Math.min(BOATS[a].capacity,Math.floor(boatPax/2));const pB=boatPax-pA;if(pB>BOATS[b].capacity){const adj=pB-BOATS[b].capacity;return[pA+adj,BOATS[b].capacity];}return[pA,pB];};
+  const availBoatsFor=(ds)=>BOAT_IDS.filter(id=>!blkByBoat[id].includes(ds));
+  const maxCapForDate=(ds)=>availBoatsFor(ds).reduce((s,id)=>s+BOATS[id].capacity,0);
   const allBlkDates=[...new Set([...blkByBoat.kichi,...blkByBoat.bebada,...blkByBoat.yamaha])];
-  const sharedBlocked=isCombo?allBlkDates.filter(d=>availPairsFor(d).length===0):boatPax>7?[...new Set(blkByBoat.yamaha)]:allBlkDates.filter(d=>blkByBoat.kichi.includes(d)&&blkByBoat.bebada.includes(d)&&blkByBoat.yamaha.includes(d));
+  const allBoatsBlocked=allBlkDates.filter(d=>availBoatsFor(d).length===0);
+  const maxBoatPax=pendingDates.length>0?Math.max(1,Math.min(...pendingDates.map(maxCapForDate))):TOTAL_FLEET_CAP;
+  const splitPaxAcross=(ids,total)=>{
+    if(ids.length===1)return[total];
+    // Keep Yamaha <= 8 to avoid the 9th-pax surcharge whenever possible
+    const hardCaps=ids.map(id=>BOATS[id].capacity);
+    const softCaps=ids.map(id=>id==="yamaha"?8:BOATS[id].capacity);
+    const caps=softCaps.reduce((a,b)=>a+b,0)>=total?softCaps:hardCaps;
+    const counts=ids.map(()=>0);
+    let rem=total;
+    while(rem>0){
+      let placed=false;
+      for(let i=0;i<ids.length&&rem>0;i++){
+        if(counts[i]<caps[i]){counts[i]++;rem--;placed=true;}
+      }
+      if(!placed)break;
+    }
+    return counts;
+  };
+  const singleFitsFor=(ds,pax)=>availBoatsFor(ds).filter(id=>BOATS[id].capacity>=pax);
+  const availCombosFor=(ds,pax)=>{
+    const free=availBoatsFor(ds);
+    const singles=free.filter(id=>BOATS[id].capacity>=pax).map(id=>[id]);
+    if(singles.length>0)return singles;
+    const pairs=[];
+    for(let i=0;i<free.length;i++){
+      for(let j=i+1;j<free.length;j++){
+        if(BOATS[free[i]].capacity+BOATS[free[j]].capacity>=pax)pairs.push([free[i],free[j]]);
+      }
+    }
+    if(pairs.length>0)return pairs;
+    if(free.length===3&&free.reduce((s,id)=>s+BOATS[id].capacity,0)>=pax)return[free];
+    return[];
+  };
+  const neededBoatsFor=(ds,pax)=>{
+    const c=availCombosFor(ds,pax);
+    return c.length?c[0].length:0;
+  };
+  const maxBoatsNeeded=pendingDates.length>0?Math.max(...pendingDates.map(d=>neededBoatsFor(d,boatPax))):(boatPax>16?3:boatPax>9?2:1);
   const togPending=(ds)=>setPendingDates(pd=>pd.includes(ds)?pd.filter(x=>x!==ds):[...pd,ds].sort());
+  useEffect(()=>{
+    if(pendingDates.some(d=>allBoatsBlocked.includes(d))){
+      setPendingDates(pd=>pd.filter(d=>!allBoatsBlocked.includes(d)));
+    }
+  },[gcBooked]);
+  useEffect(()=>{
+    if(boatPax>maxBoatPax)setBoatPax(Math.max(1,maxBoatPax));
+  },[maxBoatPax,boatPax]);
 
   const allDates=[...new Set([...(bf.dates.kichi||[]),...(bf.dates.bebada||[]),...(bf.dates.yamaha||[])])];
   const NO_EXTRAS_BOATS=["bebada"];
@@ -713,7 +758,7 @@ function App(){
 
   // Steps labels per mode
   const aptStepLabels=["Fechas","Lancha","Datos","Confirmar"];
-  const boatStepLabels=["Personas","Fecha","Lancha","Cayos","Extras","Confirmar"];
+  const boatStepLabels=["Fecha","Personas","Lancha","Cayos","Extras","Confirmar"];
   const bothStepLabels=["Apto: Fechas","Lanchas","Fechas","Cayos","Extras","Confirmar"];
 
   const stepLabels=mode==="apt"?[...aptStepLabels,"✓"]:mode==="boat"?boatStepLabels:bothStepLabels;
@@ -1183,63 +1228,115 @@ function App(){
               {/* ═══ BOAT STEPS (both mode uses aptStep>=2) ═══ */}
               {(mode==="boat"||(mode==="both"&&aptStep>=2))&&(
                 <div>
-                  {/* Boat step 0: personas (boat-only) */}
+                  {/* Boat step 0: date picker FIRST (boat-only) */}
                   {boatStep===0&&mode==="boat"&&(
-                    <div>
-                      <div className="ftitle bb">¿Cuántas personas van?</div>
-                      <div className="fsub">Incluye adultos y niños.</div>
-                      <div className="pax-c" style={{marginTop:18,marginBottom:16}}>
-                        <button className="pb" onClick={()=>setBoatPax(p=>Math.max(1,p-1))}>−</button>
-                        <span className="pn">{boatPax}</span>
-                        <button className="pb" onClick={()=>setBoatPax(p=>Math.min(16,p+1))}>+</button>
-                        <span style={{fontSize:11,color:"#94a3b8",marginLeft:6}}>máx 16</span>
-                      </div>
-                      {isCombo&&<div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#0c4a6e"}}>🚤🚤 Para {boatPax} personas te ofrecemos alquilar <strong>2 lanchas juntas</strong> el mismo día. En el siguiente paso podrás elegir la combinación disponible.</div>}
-                      <div style={{display:"flex",justifyContent:"flex-end",marginTop:8}}>
-                        <button className="btn-next" onClick={()=>setBoatStep(1)}>Siguiente →</button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Boat step 1: date picker (boat-only) */}
-                  {boatStep===1&&mode==="boat"&&(
                     <div>
                       <div className="ftitle bb">¿Cuándo van?</div>
                       <div className="fsub">Selecciona el día o los días del paseo.</div>
-                      <Cal blockedDates={sharedBlocked} sel={pendingDates} onToggle={togPending} gcBooked={gcBooked}/>
+                      <Cal blockedDates={allBoatsBlocked} sel={pendingDates} onToggle={togPending} gcBooked={gcBooked}/>
                       {pendingDates.length>0&&(
                         <div style={{padding:"8px 12px",background:"#f8fafc",border:"1.5px solid #bae6fd",borderRadius:10,marginTop:8}}>
-                          {pendingDates.map(ds=><span key={ds} className="chip" style={{background:SC[getSeason(ds)]}} onClick={()=>togPending(ds)}>{fmt(ds)} {SL[getSeason(ds)].split(" ")[0]} ✕</span>)}
+                          <div>{pendingDates.map(ds=><span key={ds} className="chip" style={{background:SC[getSeason(ds)]}} onClick={()=>togPending(ds)}>{fmt(ds)} {SL[getSeason(ds)].split(" ")[0]} ✕</span>)}</div>
+                          <div style={{marginTop:6,paddingTop:6,borderTop:"1px solid #e2e8f0",display:"flex",flexDirection:"column",gap:3}}>
+                            {pendingDates.map(ds=>{
+                              const free=availBoatsFor(ds);
+                              const cap=maxCapForDate(ds);
+                              const names=free.map(id=>BOATS[id].name).join(free.length===2?" y ":", ");
+                              return(
+                                <div key={ds} style={{fontSize:11,color:"#0c4a6e"}}>
+                                  🚤 <strong>{fmt(ds)}:</strong> {free.length===1?`solo ${names} disponible`:`disponibles ${names}`} <strong>(máx. {cap} pax)</strong>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
-                      <div style={{display:"flex",justifyContent:"space-between",marginTop:14}}>
-                        <button className="btn-back" onClick={()=>{setPendingDates([]);setBoatStep(0);}}>← Atrás</button>
-                        <button className="btn-next" disabled={pendingDates.length===0} onClick={()=>setBoatStep(2)}>Siguiente →</button>
+                      <div style={{display:"flex",justifyContent:"flex-end",marginTop:14}}>
+                        <button className="btn-next" disabled={pendingDates.length===0} onClick={()=>{
+                          setBoatPax(p=>Math.min(p,maxBoatPax));
+                          setDateBoatMap({});
+                          setBoatStep(1);
+                        }}>Siguiente →</button>
                       </div>
                     </div>
                   )}
 
-                  {/* Boat step 2: asignar lancha por día (boat-only) */}
+                  {/* Boat step 1: personas capped dynamically by available boats on selected date(s) */}
+                  {boatStep===1&&mode==="boat"&&(()=>{
+                    const limitingDate=pendingDates.reduce((best,ds)=>!best||maxCapForDate(ds)<maxCapForDate(best)?ds:best,null);
+                    const limBoats=limitingDate?availBoatsFor(limitingDate):BOAT_IDS;
+                    const limNames=limBoats.map(id=>BOATS[id].name).join(limBoats.length===2?" y ":", ");
+                    return(
+                      <div>
+                        <div className="ftitle bb">¿Cuántas personas van?</div>
+                        <div className="fsub">Incluye adultos y niños · capacidad máxima disponible para tu fecha: <strong>{maxBoatPax} personas</strong>.</div>
+                        <div className="pax-c" style={{marginTop:18,marginBottom:14}}>
+                          <button className="pb" disabled={boatPax<=1} style={{opacity:boatPax<=1?.4:1}} onClick={()=>setBoatPax(p=>Math.max(1,p-1))}>−</button>
+                          <span className="pn">{boatPax}</span>
+                          <button className="pb" disabled={boatPax>=maxBoatPax} style={{opacity:boatPax>=maxBoatPax?.4:1}} onClick={()=>setBoatPax(p=>Math.min(maxBoatPax,p+1))}>+</button>
+                          <span style={{fontSize:11,color:"#94a3b8",marginLeft:6}}>máx {maxBoatPax}</span>
+                        </div>
+                        {limitingDate&&limBoats.length<BOAT_IDS.length&&(
+                          <div style={{background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#92400e"}}>
+                            🚤 Para el <strong>{fmt(limitingDate)}</strong> {limBoats.length===1?`solo está disponible ${limNames}`:`están disponibles ${limNames}`} (máximo <strong>{maxBoatPax} personas</strong>).
+                          </div>
+                        )}
+                        {limitingDate&&limBoats.length===BOAT_IDS.length&&(
+                          <div style={{background:"#f0fdf4",border:"1.5px solid #bbf7d0",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#166534"}}>
+                            🚤 Todas las lanchas disponibles ({limNames}) · hasta <strong>{maxBoatPax} personas</strong> combinando las 3 lanchas.
+                          </div>
+                        )}
+                        {maxBoatsNeeded===2&&(
+                          <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#0c4a6e"}}>
+                            🚤🚤 Para <strong>{boatPax} personas</strong> te ofrecemos alquilar <strong>2 lanchas juntas</strong> el mismo día. En el siguiente paso podrás elegir la combinación disponible.
+                          </div>
+                        )}
+                        {maxBoatsNeeded===3&&(
+                          <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#0c4a6e"}}>
+                            🚤🚤🚤 Para <strong>{boatPax} personas</strong> se requieren <strong>las 3 lanchas juntas</strong> (KICHI + LA BEBADA + YAMAHA SX230) el mismo día.
+                          </div>
+                        )}
+                        <div style={{display:"flex",justifyContent:"space-between",marginTop:8}}>
+                          <button className="btn-back" onClick={()=>{setDateBoatMap({});setBoatStep(0);}}>← Atrás</button>
+                          <button className="btn-next" onClick={()=>{setDateBoatMap({});setBoatStep(2);}}>Siguiente →</button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Boat step 2: asignar lancha(s) por día (boat-only, soporta 1, 2 o 3 lanchas) */}
                   {boatStep===2&&mode==="boat"&&(()=>{
-                    if(isCombo){
-                      const pairKey=(a,b)=>`${a}+${b}`;
-                      const selectedPairFor=(ds)=>{
-                        const avail=availPairsFor(ds);
+                    const needsMultiBoat=pendingDates.some(ds=>singleFitsFor(ds,boatPax).length===0);
+                    if(needsMultiBoat){
+                      const comboKey=(ids)=>ids.join("+");
+                      const selectedComboFor=(ds)=>{
+                        const avail=availCombosFor(ds,boatPax);
                         if(!avail.length)return null;
                         const saved=dateBoatMap[ds];
-                        const match=avail.find(([a,b])=>pairKey(a,b)===saved);
+                        const match=avail.find(ids=>comboKey(ids)===saved);
                         return match||avail[0];
                       };
-                      const comboPrFor=(ds,[a,b])=>{const[pA,pB]=pairSplit(a,b);const pa=BOATS[a].price(ds,pA),pb=BOATS[b].price(ds,pB);return pa&&pb?pa.p+pb.p:null;};
-                      const allOk=pendingDates.every(ds=>selectedPairFor(ds));
+                      const comboPrFor=(ds,ids)=>{
+                        const splits=splitPaxAcross(ids,boatPax);
+                        let sum=0;
+                        for(let i=0;i<ids.length;i++){
+                          const pr=BOATS[ids[i]].price(ds,splits[i]);
+                          if(!pr)return null;
+                          sum+=pr.p;
+                        }
+                        return sum;
+                      };
+                      const allOk=pendingDates.every(ds=>selectedComboFor(ds));
                       const confirmCombo=()=>{
                         const nextDates={kichi:[],bebada:[],yamaha:[]};
                         const nextPax={kichi:2,bebada:2,yamaha:2};
                         pendingDates.forEach(ds=>{
-                          const pair=selectedPairFor(ds);if(!pair)return;
-                          const[a,b]=pair;const[pA,pB]=pairSplit(a,b);
-                          nextDates[a].push(ds);nextDates[b].push(ds);
-                          nextPax[a]=pA;nextPax[b]=pB;
+                          const combo=selectedComboFor(ds);if(!combo)return;
+                          const splits=splitPaxAcross(combo,boatPax);
+                          combo.forEach((id,i)=>{
+                            nextDates[id].push(ds);
+                            nextPax[id]=Math.max(nextDates[id].length>1?nextPax[id]:0,splits[i]);
+                          });
                         });
                         const usedBoats=BOAT_IDS.filter(id=>nextDates[id].length>0);
                         setBf(f=>({...f,boats:usedBoats,pax:{...f.pax,...nextPax},dates:nextDates}));
@@ -1248,8 +1345,8 @@ function App(){
                       return(
                         <div>
                           {boatGal&&<BoatViewer boatId={boatGal} start={0} onClose={()=>setBoatGal(null)}/>}
-                          <div className="ftitle bb">Elige tus 2 lanchas</div>
-                          <div className="fsub">{boatPax} personas · selecciona la combinación para cada día</div>
+                          <div className="ftitle bb">{maxBoatsNeeded===3?"Tus 3 lanchas juntas":"Elige tus lanchas"}</div>
+                          <div className="fsub">{boatPax} personas · selecciona la combinación disponible para cada día</div>
                           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6,marginTop:12}}>
                             {Object.values(BOATS).map(b=>(
                               <div key={b.id} style={{border:"1.5px solid #bae6fd",borderRadius:10,overflow:"hidden",background:"#f0f9ff"}}>
@@ -1266,9 +1363,9 @@ function App(){
                           </div>
                           <div style={{marginTop:14,display:"flex",flexDirection:"column",gap:10}}>
                             {pendingDates.map(ds=>{
-                              const avail=availPairsFor(ds);
-                              const chosen=selectedPairFor(ds);
-                              const chosenKey=chosen?pairKey(chosen[0],chosen[1]):"";
+                              const avail=availCombosFor(ds,boatPax);
+                              const chosen=selectedComboFor(ds);
+                              const chosenKey=chosen?comboKey(chosen):"";
                               return(
                                 <div key={ds} style={{border:"1.5px solid #e2e8f0",borderRadius:12,overflow:"hidden"}}>
                                   <div style={{background:"#f8fafc",padding:"8px 14px",fontSize:12,fontWeight:700,color:"#0c4a6e",borderBottom:"1px solid #e2e8f0"}}>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)]}}>· {SL[getSeason(ds)]}</span></div>
@@ -1276,14 +1373,16 @@ function App(){
                                     <div style={{padding:"10px 14px",fontSize:11,color:"#ef4444",fontWeight:700}}>No disponible</div>
                                   ):(
                                     <div style={{display:"flex",flexDirection:"column",gap:6,padding:8}}>
-                                      {avail.map(([a,b])=>{
-                                        const k=pairKey(a,b);const sel=k===chosenKey;
-                                        const[pA,pB]=pairSplit(a,b);const tot=comboPrFor(ds,[a,b]);
+                                      {avail.map(ids=>{
+                                        const k=comboKey(ids);const sel=k===chosenKey;
+                                        const splits=splitPaxAcross(ids,boatPax);
+                                        const tot=comboPrFor(ds,ids);
+                                        const label=ids.map((id,i)=>`${BOATS[id].name} (${splits[i]})`).join(" + ");
                                         return(
                                           <div key={k} onClick={()=>setDateBoatMap(m=>({...m,[ds]:k}))} style={{cursor:"pointer",border:`1.5px solid ${sel?"#0ea5e9":"#e2e8f0"}`,background:sel?"#e0f2fe":"#fff",borderRadius:10,padding:"9px 12px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                                             <div>
-                                              <div style={{fontWeight:700,fontSize:12,color:"#0f172a"}}>{BOATS[a].name} ({pA}) + {BOATS[b].name} ({pB})</div>
-                                              <div style={{fontSize:10,color:"#64748b"}}>{boatPax} personas en 2 lanchas</div>
+                                              <div style={{fontWeight:700,fontSize:12,color:"#0f172a"}}>{label}</div>
+                                              <div style={{fontSize:10,color:"#64748b"}}>{boatPax} personas en {ids.length} {ids.length===1?"lancha":"lanchas"}</div>
                                             </div>
                                             <div style={{fontWeight:900,fontSize:15,color:"#0369a1"}}>${tot}</div>
                                           </div>
@@ -1302,12 +1401,18 @@ function App(){
                         </div>
                       );
                     }
-                    const allAssigned=pendingDates.every(d=>dateBoatMap[d]);
+                    const effectiveBoatFor=(ds)=>{
+                      const fits=singleFitsFor(ds,boatPax);
+                      const saved=dateBoatMap[ds];
+                      if(saved&&fits.includes(saved))return saved;
+                      return fits.length===1?fits[0]:null;
+                    };
+                    const allAssigned=pendingDates.every(d=>Boolean(effectiveBoatFor(d)));
                     const confirmStep2=()=>{
                       const nextDates={kichi:[],bebada:[],yamaha:[]};
                       const nextPax={};
                       BOAT_IDS.forEach(id=>{
-                        const dsList=pendingDates.filter(d=>dateBoatMap[d]===id);
+                        const dsList=pendingDates.filter(d=>effectiveBoatFor(d)===id);
                         nextDates[id]=dsList;
                         if(dsList.length)nextPax[id]=boatPax;
                       });
@@ -1321,19 +1426,21 @@ function App(){
                         <div className="ftitle bb">{pendingDates.length===1?"¿Qué lancha prefieres?":"¿Qué lancha cada día?"}</div>
                         <div className="fsub">{boatPax} persona{boatPax!==1?"s":""} · {pendingDates.length===1?"elige tu lancha":"elige una lancha por día"}</div>
                         <div style={{marginTop:14,display:"flex",flexDirection:"column",gap:12}}>
-                          {pendingDates.map(ds=>(
+                          {pendingDates.map(ds=>{
+                            const chosenId=effectiveBoatFor(ds);
+                            return(
                             <div key={ds} style={{border:"1.5px solid #e2e8f0",borderRadius:12,overflow:"hidden"}}>
                               <div style={{background:"#f8fafc",padding:"8px 14px",fontSize:12,fontWeight:700,color:"#0c4a6e",borderBottom:"1px solid #e2e8f0"}}>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)],fontWeight:700}}>· {SL[getSeason(ds)]}</span></div>
                               <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:0}}>
                                 {Object.values(BOATS).map((b,bi)=>{
                                   const fits=b.capacity>=boatPax;
-                                  const booked=[...(BOOKED[b.id]||[]),...(gcBooked[b.id]||[])];
-                                  const avail=fits&&!booked.includes(ds);
+                                  const isBooked=blkByBoat[b.id].includes(ds);
+                                  const avail=fits&&!isBooked;
                                   const pr=avail?b.price(ds,boatPax):null;
-                                  const sel=dateBoatMap[ds]===b.id;
+                                  const sel=chosenId===b.id;
                                   return(
                                     <div key={b.id}
-                                      onClick={()=>avail&&setDateBoatMap(m=>({...m,[ds]:sel?undefined:b.id}))}
+                                      onClick={()=>avail&&setDateBoatMap(m=>({...m,[ds]:b.id}))}
                                       style={{cursor:avail?"pointer":"not-allowed",opacity:avail?1:.4,background:sel?"#e0f2fe":"#fff",borderLeft:bi>0?"1px solid #e2e8f0":"none",display:"flex",flexDirection:"column",position:"relative"}}>
                                       {sel&&<div style={{position:"absolute",top:5,right:5,zIndex:2,width:18,height:18,borderRadius:"50%",background:"#0ea5e9",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700}}>✓</div>}
                                       <div style={{position:"relative"}}>
@@ -1343,14 +1450,14 @@ function App(){
                                       <div style={{padding:"7px 7px",display:"flex",flexDirection:"column",gap:2}}>
                                         <div style={{fontWeight:700,fontSize:11,color:"#0f172a"}}>{b.name}</div>
                                         <div style={{fontSize:9,color:"#94a3b8"}}>{b.capacity} pax máx</div>
-                                        {avail&&pr?<div style={{fontWeight:900,fontSize:14,color:"#0369a1"}}>${pr.p}</div>:<div style={{fontSize:9,color:"#ef4444",fontWeight:700}}>No disponible</div>}
+                                        {avail&&pr?<div style={{fontWeight:900,fontSize:14,color:"#0369a1"}}>${pr.p}</div>:<div style={{fontSize:9,color:"#ef4444",fontWeight:700}}>{isBooked?"No disponible":`Máx. ${b.capacity} pax`}</div>}
                                       </div>
                                     </div>
                                   );
                                 })}
                               </div>
                             </div>
-                          ))}
+                          );})}
                         </div>
                         <div style={{display:"flex",justifyContent:"space-between",marginTop:14}}>
                           <button className="btn-back" onClick={()=>{setDateBoatMap({});setBf(f=>({...f,boats:[],dates:{kichi:[],bebada:[],yamaha:[]}}));setBoatStep(1);}}>← Atrás</button>
