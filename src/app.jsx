@@ -555,9 +555,11 @@ function App(){
     yamaha:[...(BOOKED.yamaha||[]),...(gcBooked.yamaha||[])],
   };
   const availBoatsFor=(ds)=>BOAT_IDS.filter(id=>!blkByBoat[id].includes(ds));
+  const fmtBoatList=(ids)=>{const n=ids.map(id=>BOATS[id].name);return n.length<=1?(n[0]||""):n.length===2?`${n[0]} y ${n[1]}`:`${n.slice(0,-1).join(", ")} y ${n[n.length-1]}`;};
   const maxCapForDate=(ds)=>availBoatsFor(ds).reduce((s,id)=>s+BOATS[id].capacity,0);
   const allBlkDates=[...new Set([...blkByBoat.kichi,...blkByBoat.bebada,...blkByBoat.yamaha])];
   const allBoatsBlocked=allBlkDates.filter(d=>availBoatsFor(d).length===0);
+  const commonBoats=pendingDates.length>0?BOAT_IDS.filter(id=>pendingDates.every(ds=>!blkByBoat[id].includes(ds))):BOAT_IDS;
   const maxBoatPax=pendingDates.length>0?Math.max(1,Math.min(...pendingDates.map(maxCapForDate))):TOTAL_FLEET_CAP;
   const splitPaxAcross=(ids,total)=>{
     if(ids.length===1)return[total];
@@ -1241,7 +1243,7 @@ function App(){
                             {pendingDates.map(ds=>{
                               const free=availBoatsFor(ds);
                               const cap=maxCapForDate(ds);
-                              const names=free.map(id=>BOATS[id].name).join(free.length===2?" y ":", ");
+                              const names=fmtBoatList(free);
                               return(
                                 <div key={ds} style={{fontSize:11,color:"#0c4a6e"}}>
                                   🚤 <strong>{fmt(ds)}:</strong> {free.length===1?`solo ${names} disponible`:`disponibles ${names}`} <strong>(máx. {cap} pax)</strong>
@@ -1249,6 +1251,11 @@ function App(){
                               );
                             })}
                           </div>
+                          {pendingDates.length>1&&commonBoats.length===0&&(
+                            <div style={{marginTop:6,padding:"6px 9px",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,fontSize:11,color:"#92400e"}}>
+                              🔄 Ninguna lancha está libre todos los días seleccionados: saldrás en lanchas distintas cada día (cupo máximo del grupo: <strong>{maxBoatPax} pax</strong>).
+                            </div>
+                          )}
                         </div>
                       )}
                       <div style={{display:"flex",justifyContent:"flex-end",marginTop:14}}>
@@ -1263,27 +1270,60 @@ function App(){
 
                   {/* Boat step 1: personas capped dynamically by available boats on selected date(s) */}
                   {boatStep===1&&mode==="boat"&&(()=>{
-                    const limitingDate=pendingDates.reduce((best,ds)=>!best||maxCapForDate(ds)<maxCapForDate(best)?ds:best,null);
-                    const limBoats=limitingDate?availBoatsFor(limitingDate):BOAT_IDS;
-                    const limNames=limBoats.map(id=>BOATS[id].name).join(limBoats.length===2?" y ":", ");
+                    const maxCapAnyDate=pendingDates.length?Math.max(...pendingDates.map(maxCapForDate)):TOTAL_FLEET_CAP;
+                    const limitingDates=pendingDates.filter(ds=>maxCapForDate(ds)===maxBoatPax);
+                    const hasDifferentCaps=pendingDates.length>1&&maxCapAnyDate>maxBoatPax;
+                    const singleDate=pendingDates.length===1?pendingDates[0]:null;
+                    const singleBoats=singleDate?availBoatsFor(singleDate):[];
                     return(
                       <div>
                         <div className="ftitle bb">¿Cuántas personas van?</div>
-                        <div className="fsub">Incluye adultos y niños · capacidad máxima disponible para tu fecha: <strong>{maxBoatPax} personas</strong>.</div>
+                        <div className="fsub">Incluye adultos y niños · capacidad máxima disponible para {pendingDates.length===1?"tu fecha":"todas tus fechas"}: <strong>{maxBoatPax} personas</strong>.</div>
                         <div className="pax-c" style={{marginTop:18,marginBottom:14}}>
                           <button className="pb" disabled={boatPax<=1} style={{opacity:boatPax<=1?.4:1}} onClick={()=>setBoatPax(p=>Math.max(1,p-1))}>−</button>
                           <span className="pn">{boatPax}</span>
                           <button className="pb" disabled={boatPax>=maxBoatPax} style={{opacity:boatPax>=maxBoatPax?.4:1}} onClick={()=>setBoatPax(p=>Math.min(maxBoatPax,p+1))}>+</button>
                           <span style={{fontSize:11,color:"#94a3b8",marginLeft:6}}>máx {maxBoatPax}</span>
                         </div>
-                        {limitingDate&&limBoats.length<BOAT_IDS.length&&(
+                        {singleDate&&singleBoats.length<BOAT_IDS.length&&(
                           <div style={{background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#92400e"}}>
-                            🚤 Para el <strong>{fmt(limitingDate)}</strong> {limBoats.length===1?`solo está disponible ${limNames}`:`están disponibles ${limNames}`} (máximo <strong>{maxBoatPax} personas</strong>).
+                            🚤 Para el <strong>{fmt(singleDate)}</strong> {singleBoats.length===1?`solo está disponible ${fmtBoatList(singleBoats)}`:`están disponibles ${fmtBoatList(singleBoats)}`} (máximo <strong>{maxBoatPax} personas</strong>).
                           </div>
                         )}
-                        {limitingDate&&limBoats.length===BOAT_IDS.length&&(
+                        {singleDate&&singleBoats.length===BOAT_IDS.length&&(
                           <div style={{background:"#f0fdf4",border:"1.5px solid #bbf7d0",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#166534"}}>
-                            🚤 Todas las lanchas disponibles ({limNames}) · hasta <strong>{maxBoatPax} personas</strong> combinando las 3 lanchas.
+                            🚤 Todas las lanchas disponibles ({fmtBoatList(singleBoats)}) · hasta <strong>{maxBoatPax} personas</strong> combinando las 3 lanchas.
+                          </div>
+                        )}
+                        {pendingDates.length>1&&(
+                          <div style={{background:commonBoats.length===0||hasDifferentCaps?"#fffbeb":"#f0fdf4",border:`1.5px solid ${commonBoats.length===0||hasDifferentCaps?"#fde68a":"#bbf7d0"}`,borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:commonBoats.length===0||hasDifferentCaps?"#92400e":"#166534"}}>
+                            <div style={{fontWeight:700,marginBottom:4}}>
+                              {commonBoats.length===0
+                                ? "🔄 Cambiarás de lancha entre días (no hay una misma lancha libre todas las fechas):"
+                                : "🚤 Disponibilidad de tus fechas seleccionadas:"}
+                            </div>
+                            <div style={{display:"flex",flexDirection:"column",gap:2}}>
+                              {pendingDates.map(ds=>{
+                                const free=availBoatsFor(ds);
+                                const cap=maxCapForDate(ds);
+                                const isLim=hasDifferentCaps&&cap===maxBoatPax;
+                                return(
+                                  <div key={ds}>
+                                    • <strong>{fmt(ds)}:</strong> {free.length===1?`solo ${fmtBoatList(free)}`:fmtBoatList(free)} (máx. {cap} pax){isLim&&<strong> · limita el cupo</strong>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            {hasDifferentCaps&&(
+                              <div style={{marginTop:8,paddingTop:7,borderTop:"1px solid rgba(146,64,14,.2)",display:"flex",flexWrap:"wrap",alignItems:"center",gap:6}}>
+                                <span>¿Son más de {maxBoatPax} pax (hasta {maxCapAnyDate})? Quita el día con menos cupo:</span>
+                                {limitingDates.map(ds=>(
+                                  <button key={ds} onClick={()=>{setPendingDates(pd=>pd.filter(x=>x!==ds));setDateBoatMap({});}} style={{background:"#fff",border:"1px solid #d97706",color:"#92400e",borderRadius:50,padding:"2px 9px",fontSize:10,fontWeight:700,cursor:"pointer"}}>
+                                    ✕ Quitar {fmt(ds)}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                         {maxBoatsNeeded===2&&(
@@ -1423,14 +1463,18 @@ function App(){
                     return(
                       <div>
                         {boatGal&&<BoatViewer boatId={boatGal} start={0} onClose={()=>setBoatGal(null)}/>}
-                        <div className="ftitle bb">{pendingDates.length===1?"¿Qué lancha prefieres?":"¿Qué lancha cada día?"}</div>
-                        <div className="fsub">{boatPax} persona{boatPax!==1?"s":""} · {pendingDates.length===1?"elige tu lancha":"elige una lancha por día"}</div>
+                        <div className="ftitle bb">{pendingDates.length===1?"¿Qué lancha prefieres?":commonBoats.length===0?"Tu lancha por día":"¿Qué lancha cada día?"}</div>
+                        <div className="fsub">{boatPax} persona{boatPax!==1?"s":""} · {pendingDates.length===1?"elige tu lancha":commonBoats.length===0?"cada día tiene una lancha diferente disponible":"elige una lancha por día"}</div>
                         <div style={{marginTop:14,display:"flex",flexDirection:"column",gap:12}}>
                           {pendingDates.map(ds=>{
                             const chosenId=effectiveBoatFor(ds);
+                            const fitsCount=singleFitsFor(ds,boatPax).length;
                             return(
                             <div key={ds} style={{border:"1.5px solid #e2e8f0",borderRadius:12,overflow:"hidden"}}>
-                              <div style={{background:"#f8fafc",padding:"8px 14px",fontSize:12,fontWeight:700,color:"#0c4a6e",borderBottom:"1px solid #e2e8f0"}}>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)],fontWeight:700}}>· {SL[getSeason(ds)]}</span></div>
+                              <div style={{background:"#f8fafc",padding:"8px 14px",fontSize:12,fontWeight:700,color:"#0c4a6e",borderBottom:"1px solid #e2e8f0",display:"flex",justifyContent:"space-between",alignItems:"center",gap:6}}>
+                                <span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)],fontWeight:700}}>· {SL[getSeason(ds)]}</span></span>
+                                {fitsCount===1&&<span style={{fontSize:10,background:"#e0f2fe",color:"#0369a1",borderRadius:50,padding:"2px 8px",fontWeight:700}}>✓ Única disponible</span>}
+                              </div>
                               <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:0}}>
                                 {Object.values(BOATS).map((b,bi)=>{
                                   const fits=b.capacity>=boatPax;
@@ -1549,7 +1593,7 @@ function App(){
                         {dynExtras.map(e=>{const unavail=(e.id==="wifi"&&wifiUnavail)||(e.id==="cava"&&cavaUnavail),on=!unavail&&bf.extras.includes(e.id);return(
                           <div key={e.id} className={`ext-item${on?" on":""}${unavail?" dis":""}`} style={{cursor:unavail?"not-allowed":"pointer",position:"relative"}} onClick={()=>!unavail&&togExt(e.id)}>
                             {unavail&&<div style={{position:"absolute",top:5,right:7,fontSize:9,color:"#ef4444",fontWeight:700}}>NO DISPONIBLE</div>}
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoats.length>1?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoatDays>extraEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
                             <div style={{width:20,height:20,borderRadius:"50%",border:`2px solid ${on?"#0ea5e9":"#e2e8f0"}`,background:on?"#0ea5e9":"transparent",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#fff",flexShrink:0}}>{on&&"✓"}</div>
                           </div>
                         );})}
