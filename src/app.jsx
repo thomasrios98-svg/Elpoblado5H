@@ -159,14 +159,24 @@ const MOS=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Se
 const DS=["D","L","M","M","J","V","S"];
 const fmt=(s)=>s?new Date(s+"T12:00:00").toLocaleDateString("es-VE",{weekday:"short",day:"numeric",month:"short"}):"";
 const fmtL=(s)=>s?new Date(s+"T12:00:00").toLocaleDateString("es-VE",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"";
+// Venezuela es UTC-4 permanente (sin horario de verano)
+const veYmd=(offsetDays=0)=>new Date(Date.now()-4*3600*1000+offsetDays*86400*1000).toISOString().slice(0,10);
 
 // ── CALENDAR ─────────────────────────────────────────────────────────────────
-function Cal({boatId,blockedDates,sel,onToggle,checkinMode,checkin,checkout,onDayClick,promoLowOnly=false,priceFor,gcBooked={}}){
-  const td=new Date();
-  const[vY,setVY]=useState(td.getFullYear());
-  const[vM,setVM]=useState(td.getMonth());
+function Cal({boatId,blockedDates,sel,onToggle,checkinMode,checkin,checkout,onDayClick,promoLowOnly=false,priceFor,gcBooked={},initialDate}){
+  const ts=veYmd(0);
+  const maxDs=veYmd(90);
+  const initBase=(initialDate&&/^\d{4}-\d{2}-\d{2}$/.test(initialDate))?initialDate:ts;
+  const[initY,initM]=initBase.split("-").map(Number);
+  const[vY,setVY]=useState(initY);
+  const[vM,setVM]=useState(initM-1);
   const[previewDate,setPreviewDate]=useState(null);
-  const ts=`${td.getFullYear()}-${String(td.getMonth()+1).padStart(2,"0")}-${String(td.getDate()).padStart(2,"0")}`;
+  useEffect(()=>{
+    if(initialDate&&/^\d{4}-\d{2}-\d{2}$/.test(initialDate)){
+      const[y,m]=initialDate.split("-").map(Number);
+      setVY(y);setVM(m-1);
+    }
+  },[initialDate]);
   const dim=new Date(vY,vM+1,0).getDate();
   const fd=new Date(vY,vM,1).getDay();
   const cells=[...Array(fd).fill(null),...Array.from({length:dim},(_,i)=>i+1)];
@@ -203,9 +213,6 @@ function Cal({boatId,blockedDates,sel,onToggle,checkinMode,checkin,checkout,onDa
           if(!day)return<div key={i}/>;
           const ds=`${vY}-${String(vM+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
           const past=ds<ts;
-          const maxDate=new Date();
-          maxDate.setDate(maxDate.getDate()+90);
-          const maxDs=maxDate.toISOString().slice(0,10);
           const beyondLimit=ds>maxDs;
           const coOnly=ds===firstBlkAfterCi&&(!checkout||checkout===ds);
           const blk=coOnly&&!checkout?false:coOnly?true:blockedDates?blockedDates.includes(ds):boatId?(BOOKED[boatId]?.includes(ds)||gcBooked[boatId]?.includes(ds)):(BOOKED.apt?.includes(ds)||gcBooked.apt?.includes(ds));
@@ -464,7 +471,23 @@ function App(){
     if(typeof gtag==="function")gtag("event",ev,p);
     if(typeof fbq==="function"){FB_EVENTS[ev]?fbq("track",FB_EVENTS[ev],p):fbq("trackCustom",ev,p);}
   };
-  const goBook=(m)=>{track("booking_started",{booking_type:m});setMode(m);setPage("book");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
+  const resetBookingState=(nextPromo=null)=>{
+    setSelectedPromo(nextPromo);
+    setAf({...AF0});
+    setCiMode("ci");
+    setAptAutoNote("");
+    setAptPax(2);
+    setExtraAptNights(0);
+    setExtraBoatDates({kichi:[],bebada:[],yamaha:[]});
+    setBf({...BF0,pax:{kichi:2,bebada:2,yamaha:2},dates:{kichi:[],bebada:[],yamaha:[]}});
+    setAptStep(0);
+    setBoatStep(0);
+    setBoatPax(2);
+    setPendingDates([]);
+    setDateBoatMap({});
+  };
+  const goBook=(m)=>{track("booking_started",{booking_type:m});resetBookingState(null);setMode(m);setPage("book");setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
+  const startPromo=(promoId)=>{track("booking_started",{booking_type:"both",promo_id:promoId});resetBookingState(promoId);setMode("both");setPage("book");setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
   // Service pages & direct links: /#reservar-apartamento, /#reservar-lancha, /#reservar-combo, /#promo-kichi, /#promo-bebada, /#promo-yamaha, /#promos
   useEffect(()=>{
     const openFromHash=()=>{
@@ -476,8 +499,7 @@ function App(){
       }
       const promoId={"#promo-kichi":"kichi","#promo-bebada":"bebada","#promo-yamaha":"yamaha"}[h];
       if(promoId){
-        track("booking_started",{booking_type:"both",promo_id:promoId});
-        setSelectedPromo(promoId);setMode("both");setPage("book");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});
+        startPromo(promoId);
         const go=()=>setTimeout(()=>ref.current?.scrollIntoView(),100);
         if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
         return;
@@ -508,11 +530,21 @@ function App(){
     }
     return false;
   })():false;
+  const aptStayDays=af.checkin&&af.checkout?(()=>{
+    const days=[];
+    const cur=new Date(af.checkin+"T12:00:00");
+    const end=new Date(af.checkout+"T12:00:00");
+    for(let i=0;i<31&&cur<=end;i++){
+      days.push(cur.toISOString().slice(0,10));
+      cur.setDate(cur.getDate()+1);
+    }
+    return days;
+  })():[];
   // true si todas las noches de ci a co están libres, ci no pasó y co está dentro del límite de 90 días.
   const aptRangeOk=(ci,co)=>{
-    const today=new Date().toISOString().slice(0,10);
-    const max=new Date();max.setDate(max.getDate()+90);
-    if(ci<today||co>max.toISOString().slice(0,10))return false;
+    const today=veYmd(0);
+    const maxDs=veYmd(90);
+    if(ci<today||co>maxDs)return false;
     const cur=new Date(ci+"T12:00:00"),end=new Date(co+"T12:00:00");
     while(cur<end){
       const ds=cur.toISOString().slice(0,10);
@@ -542,7 +574,11 @@ function App(){
   }
 
   // Boat helpers
-  const togBoat=(id)=>setBf(f=>{const on=f.boats.includes(id);return{...f,boats:on?f.boats.filter(x=>x!==id):[...f.boats,id],dates:{...f.dates,[id]:[]}};});
+  const togBoat=(id)=>setBf(f=>{
+    const on=f.boats.includes(id);
+    const defPax=Math.min(BOATS[id].capacity,aptPax||2);
+    return{...f,boats:on?f.boats.filter(x=>x!==id):[...f.boats,id],pax:on?f.pax:{...f.pax,[id]:defPax},dates:{...f.dates,[id]:[]}};
+  });
   const togDate=(bid,ds)=>setBf(f=>{const cur=f.dates[bid]||[];return{...f,dates:{...f.dates,[bid]:cur.includes(ds)?cur.filter(x=>x!==ds):[...cur,ds].sort()}};});
   const togCayo=(c)=>setBf(f=>{if(f.cayos.includes(c))return{...f,cayos:f.cayos.filter(x=>x!==c)};if(f.cayos.length>=4)return f;return{...f,cayos:[...f.cayos,c]};});
   const togExt=(id)=>setBf(f=>({...f,extras:f.extras.includes(id)?f.extras.filter(x=>x!==id):[...f.extras,id]}));
@@ -621,15 +657,19 @@ function App(){
   const wifiPartial=wifiAvailDates.length>0&&wifiAvailDates.length<allDates.length;
   const wifiUnavail=hasBebadaOnly||(extraEligibleDates.length>0&&wifiAvailDates.length===0);
   const cavaUnavail=hasBebadaOnly;
-  const maxWifi=wifiAvailDates.length>0?Math.max(...wifiAvailDates.map(d=>wifiPrice(d))):extraEligibleDates.length>0?Math.max(...extraEligibleDates.map(d=>wifiPrice(d))):25;
+  const wifiRates=wifiAvailDates.map(d=>wifiPrice(d));
   const wifiQty=wifiAvailDates.length||extraEligibleDates.length;
+  const wifiTotal=wifiAvailDates.length>0?wifiRates.reduce((s,p)=>s+p,0):(extraEligibleDates.length>0?extraEligibleDates.reduce((s,d)=>s+wifiPrice(d),0):25);
+  const wifiMixedRates=wifiRates.length>1&&new Set(wifiRates).size>1;
+  const maxWifi=wifiRates.length>0?Math.max(...wifiRates):extraEligibleDates.length>0?Math.max(...extraEligibleDates.map(d=>wifiPrice(d))):25;
+  const cavaTotal=10*extraEligibleBoatDays;
   const dynExtras=[
-    {id:"wifi",label:"WiFi Starlink",price:maxWifi,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}${hasMixedBebada?` (${extraBoatNames})`:""}`:(hasMixedBebada?`Solo ${extraBoatNames}`:null)},
-    {id:"cava",label:"Cava con Hielo",price:10,icon:"🧊",qty:extraEligibleBoatDays,note:hasMixedBebada?`Solo ${extraBoatNames}`:null}
+    {id:"wifi",label:"WiFi Starlink",price:maxWifi,total:wifiTotal,mixedRates:wifiMixedRates,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}${hasMixedBebada?` (${extraBoatNames})`:""}`:(hasMixedBebada?`Solo ${extraBoatNames}`:null)},
+    {id:"cava",label:"Cava con Hielo",price:10,total:cavaTotal,mixedRates:false,icon:"🧊",qty:extraEligibleBoatDays,note:hasMixedBebada?`Solo ${extraBoatNames}`:null}
   ];
   const activeExtras=bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)&&!(id==="cava"&&cavaUnavail));
   const boatTotal=bf.boats.reduce((s,bid)=>{const b=BOATS[bid];return s+(bf.dates[bid]||[]).reduce((ss,ds)=>{const pr=b.price(ds,bf.pax[bid]);return ss+(pr?pr.p:0);},0);},0);
-  const eTotal=activeExtras.reduce((s,id)=>{const e=dynExtras.find(x=>x.id===id);return s+(e?e.price*e.qty:0);},0);
+  const eTotal=activeExtras.reduce((s,id)=>{const e=dynExtras.find(x=>x.id===id);return s+(e?e.total:0);},0);
   const boatTot=boatTotal+eTotal;
   const grandTotal=(mode==="apt"?aptTot:0)+(mode==="boat"?boatTot:0)+(mode==="both"?aptTot+boatTot:0);
   const grandDeposit=calcDeposit(grandTotal);
@@ -709,11 +749,15 @@ function App(){
       bf.boats.forEach(bid=>{
         const b=BOATS[bid];const dates=bf.dates[bid]||[];
         msg+=`🚤 ${b.name} (${bf.pax[bid]} pax)\n`;
-        dates.forEach(d=>{const pr=b.price(d,bf.pax[bid]);msg+=`  • ${fmtL(d)} — $${pr?.p} (${pr?.l})\n`;});
+        dates.forEach((d,idx)=>{
+          const isPromoInc=activePromo&&bid===activePromo.boat&&idx===0;
+          const pr=b.price(d,bf.pax[bid]);
+          msg+=isPromoInc?`  • ${fmtL(d)} (incluida en promo)\n`:`  • ${fmtL(d)} — $${pr?.p} (${pr?.l})\n`;
+        });
       });
       if(bf.cayos.length)msg+=`🏝 Cayos: ${bf.cayos.join(", ")}\n`;
       else msg+=`🏝 Cayos: Los escogeré el día del paseo con el marino\n`;
-      if(activeExtras.length)msg+=`➕ Extras: ${dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")}\n`;
+      if(activeExtras.length)msg+=`➕ Extras: ${dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.total})`).join(", ")}\n`;
       if(!activePromo) msg+=`💰 Total lanchas: $${boatTot} USD\n`;
     }
     if(activePromo){
@@ -758,12 +802,12 @@ function App(){
   const isBoatPhase=mode==="boat"||(mode==="both"&&aptStep>=2);
   const showConfirm=(mode==="apt"&&aptStep===3)||(mode==="boat"&&boatStep===6)||(mode==="both"&&boatStep===4);
 
-  // Steps labels per mode
+  // Steps labels per mode (matching exact step counts)
   const aptStepLabels=["Fechas","Lancha","Datos","Confirmar"];
-  const boatStepLabels=["Fecha","Personas","Lancha","Cayos","Extras","Confirmar"];
-  const bothStepLabels=["Apto: Fechas","Lanchas","Fechas","Cayos","Extras","Confirmar"];
+  const boatStepLabels=["Fecha","Personas","Lancha","Cayos","Extras","Datos","Confirmar"];
+  const bothStepLabels=["Apto","Lanchas","Fechas","Cayos","Extras","Datos","Confirmar"];
 
-  const stepLabels=mode==="apt"?[...aptStepLabels,"✓"]:mode==="boat"?boatStepLabels:bothStepLabels;
+  const stepLabels=mode==="apt"?aptStepLabels:mode==="boat"?boatStepLabels:bothStepLabels;
   const currentStep=mode==="apt"?aptStep:mode==="boat"?boatStep:(aptStep<2?aptStep:aptStep+boatStep);
 
   if(done)return(
@@ -884,7 +928,7 @@ function App(){
                   ✓ Sujeto a disponibilidad<br/>
                   ✓ Puedes agregar noches o salidas extra
                 </div>
-                <button onClick={()=>{track("booking_started",{booking_type:"both",promo_id:pr.id});setSelectedPromo(pr.id);setPage("book");setMode("both");setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);}} style={{width:"100%",padding:"12px",borderRadius:50,border:"none",background:"linear-gradient(135deg,#0369a1,#0ea5e9)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:13,cursor:"pointer"}}>
+                <button onClick={()=>startPromo(pr.id)} style={{width:"100%",padding:"12px",borderRadius:50,border:"none",background:"linear-gradient(135deg,#0369a1,#0ea5e9)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:13,cursor:"pointer"}}>
                   Reservar esta promo →
                 </button>
               </div>
@@ -896,7 +940,7 @@ function App(){
       {/* ── INFO STRIP ── */}
       <div className="strip">
         <div className="strip-grid">
-          {[["🏠","7 personas","2 hab + mesanina"],["⛵","3 lanchas","Kichi 7 · Bebada 7 · Yamaha 9"],["🏝","4 cayos","Por salida"],["💳","30% anticipo","Zelle · Binance"],["🐾","Mascotas","Permitidas"]].map(([ic,t,s])=>(
+          {[["🏠","7 personas","2 hab + mesanina"],["⛵","3 lanchas","Kichi\u00a07 · Bebada\u00a07 · Yamaha\u00a09"],["🏝","4 cayos","Por salida"],["💳","30% anticipo","Zelle · Binance · Pago\u00a0Móvil"],["🐾","Mascotas","Permitidas"]].map(([ic,t,s])=>(
             <div key={t}><div style={{fontSize:26,marginBottom:6}}>{ic}</div><div className="bb" style={{fontSize:17,color:"#fff",letterSpacing:.5}}>{t}</div><div style={{fontSize:11,color:"rgba(255,255,255,.6)",marginTop:3}}>{s}</div></div>
           ))}
         </div>
@@ -942,7 +986,7 @@ function App(){
         ):(
           <div>
             <div style={{maxWidth:600,margin:"0 auto 28px",textAlign:"center"}}>
-              <button onClick={()=>setMode(null)} style={{background:"rgba(255,255,255,.1)",border:"1px solid rgba(255,255,255,.2)",color:"rgba(255,255,255,.7)",borderRadius:50,padding:"6px 16px",cursor:"pointer",fontSize:12,fontFamily:"Lato,sans-serif",marginBottom:16}}>← Cambiar selección</button>
+              <button onClick={()=>{resetBookingState(null);setMode(null);}} style={{background:"rgba(255,255,255,.1)",border:"1px solid rgba(255,255,255,.2)",color:"rgba(255,255,255,.7)",borderRadius:50,padding:"6px 16px",cursor:"pointer",fontSize:12,fontFamily:"Lato,sans-serif",marginBottom:16}}>← Cambiar selección</button>
               <h2 className="bb" style={{fontSize:"clamp(28px,6vw,44px)",color:"#fff",letterSpacing:.5}}>
                 {mode==="apt"?"🏠 APARTAMENTO":mode==="boat"?"⛵ LANCHAS":"🏠+⛵ COMBO COMPLETO"}
               </h2>
@@ -1004,15 +1048,25 @@ function App(){
                       </div>
                       <Cal checkinMode={true} checkin={af.checkin} checkout={af.checkout} onDayClick={handleDayClick} promoLowOnly={!!selectedPromo} gcBooked={gcBooked}/>
                       {nights>0&&(
-                        <div className="pbox" style={{marginTop:12}}>
-                          <div style={{fontSize:10,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>Desglose por noche</div>
-                          {Array.from({length:nights},(_,i)=>{
-                            const d=new Date(af.checkin+"T12:00:00");d.setDate(d.getDate()+i);const ds=d.toISOString().slice(0,10);
-                            return<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[aptSeason(ds)]}}>{SL[aptSeason(ds)]}</span></span><span>${aptNightPrice(ds)}</span></div>;
-                          })}
-                          <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total {nights} noche{nights!==1?"s":""}</span><div className="ptnum bb">${aptTot} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
-                          <div className="dep">✓ Anticipo: ${calcDeposit(aptTot)} USD (30%)</div>
-                        </div>
+                        activePromo?(
+                          <div className="pbox" style={{marginTop:12}}>
+                            <div style={{fontSize:10,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>🎯 {activePromo.name}</div>
+                            <div className="pr"><span>Base promo (2 noches + 1 salida en {BOATS[activePromo.boat].name})</span><span>${promoBasePrice}</span></div>
+                            {promoExtraNights>0&&<div className="pr"><span>{promoExtraNights} noche{promoExtraNights>1?"s":""} extra</span><span>${promoExtraNightPrice}</span></div>}
+                            <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total parcial ({nights}n + 1 salida)</span><div className="ptnum bb">${promoBasePrice+promoExtraNightPrice} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
+                            <div className="dep">✓ Anticipo: ${calcDeposit(promoBasePrice+promoExtraNightPrice)} USD (30%)</div>
+                          </div>
+                        ):(
+                          <div className="pbox" style={{marginTop:12}}>
+                            <div style={{fontSize:10,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>Desglose por noche</div>
+                            {Array.from({length:nights},(_,i)=>{
+                              const d=new Date(af.checkin+"T12:00:00");d.setDate(d.getDate()+i);const ds=d.toISOString().slice(0,10);
+                              return<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[aptSeason(ds)]}}>{SL[aptSeason(ds)]}</span></span><span>${aptNightPrice(ds)}</span></div>;
+                            })}
+                            <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total {nights} noche{nights!==1?"s":""}</span><div className="ptnum bb">${aptTot} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
+                            <div className="dep">✓ Anticipo: ${calcDeposit(aptTot)} USD (30%)</div>
+                          </div>
+                        )
                       )}
                       {aptAutoNote&&af.checkout===aptAutoNote&&(
                         <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginTop:12,fontSize:12,color:"#0c4a6e"}}>
@@ -1056,11 +1110,14 @@ function App(){
                         {mode==="both"?(
                           <button className="btn-next" disabled={nights<aptMinStay||aptRangeBlocked||!!aptBlock} onClick={()=>{
                               track("apt_dates_confirmed",{nights,checkin:af.checkin,checkout:af.checkout});
+                              const syncedPax={kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)};
+                              setBf(f=>({
+                                ...f,
+                                boats:activePromo?(f.boats.includes(activePromo.boat)?f.boats:[activePromo.boat]):f.boats,
+                                pax:syncedPax,
+                                dates:activePromo&&!f.boats.includes(activePromo.boat)?{...f.dates,[activePromo.boat]:[]}:f.dates,
+                              }));
                               setAptStep(1);
-                              // Auto-select promo boat if promo active
-                              if(activePromo&&!bf.boats.includes(activePromo.boat)){
-                                setBf(f=>({...f,boats:[activePromo.boat],dates:{...f.dates,[activePromo.boat]:[]}}));
-                              }
                             }}>
                             {selectedPromo?"Siguiente: Seleccionar lancha →":"Siguiente: Lanchas →"}
                           </button>
@@ -1075,14 +1132,14 @@ function App(){
                     <div>
                       <div style={{borderRadius:16,overflow:"hidden",marginBottom:18,position:"relative"}}>
                         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2}}>
-                          <img src={sm(IK)} alt="Lancha Kichi en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.55)"}}/>
-                          <img src={sm(IB)} alt="Lancha La Bebada en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.55)"}}/>
+                          <img src={sm(IK)} alt="Lancha Kichi en Morrocoy" style={{width:"100%",height:105,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
+                          <img src={sm(IB)} alt="Lancha La Bebada en Morrocoy" style={{width:"100%",height:105,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
                         </div>
-                        <img src={sm(IY)} alt="Lancha Yamaha SX230 en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.55)",marginTop:2}}/>
-                        <div style={{position:"absolute",inset:0,background:"linear-gradient(to bottom,transparent 30%,rgba(6,40,80,.85))",display:"flex",alignItems:"flex-end",padding:"18px 20px"}}>
+                        <img src={sm(IY)} alt="Lancha Yamaha SX230 en Morrocoy" style={{width:"100%",height:155,objectFit:"cover",display:"block",filter:"brightness(.5)",marginTop:2}}/>
+                        <div style={{position:"absolute",inset:0,background:"linear-gradient(to bottom,transparent 40%,rgba(6,40,80,.92))",display:"flex",alignItems:"flex-end",padding:"16px 18px"}}>
                           <div>
-                            <div className="bb" style={{fontSize:26,color:"#fff",lineHeight:1,letterSpacing:.5}}>¿TE VAS SIN CONOCER LOS CAYOS?</div>
-                            <div style={{fontSize:12,color:"rgba(255,255,255,.8)",marginTop:5}}>Agrega una salida en lancha y vive la experiencia completa de Morrocoy.</div>
+                            <div className="bb" style={{fontSize:24,color:"#fff",lineHeight:1.05,letterSpacing:.5}}>¿TE VAS SIN CONOCER LOS CAYOS?</div>
+                            <div style={{fontSize:12,color:"rgba(255,255,255,.85)",marginTop:4}}>Agrega una salida en lancha y vive la experiencia completa de Morrocoy.</div>
                           </div>
                         </div>
                       </div>
@@ -1096,7 +1153,10 @@ function App(){
                         ))}
                       </div>
                       <div style={{display:"grid",gap:10}}>
-                        <button onClick={()=>{setMode("both");setAptStep(1);}} style={{width:"100%",padding:"16px",borderRadius:14,border:"none",background:"linear-gradient(135deg,#0284c7,#0ea5e9)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:15,cursor:"pointer",boxShadow:"0 6px 20px rgba(14,165,233,.35)"}}>
+                        <button onClick={()=>{
+                            setBf(f=>({...f,pax:{kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)}}));
+                            setMode("both");setAptStep(1);
+                          }} style={{width:"100%",padding:"16px",borderRadius:14,border:"none",background:"linear-gradient(135deg,#0284c7,#0ea5e9)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:15,cursor:"pointer",boxShadow:"0 6px 20px rgba(14,165,233,.35)"}}>
                           ⛵ Sí, quiero agregar una lancha
                         </button>
                         <button onClick={()=>setAptStep(2)} style={{width:"100%",padding:"14px",borderRadius:14,border:"1.5px solid #e2e8f0",background:"#fff",color:"#64748b",fontFamily:"Lato,sans-serif",fontWeight:700,fontSize:13,cursor:"pointer"}}>
@@ -1169,7 +1229,9 @@ function App(){
                   <div className="fsub">Tu apartamento está guardado. Ahora configura la salida en lancha.</div>
                   <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:12,padding:"12px 16px",marginBottom:20}}>
                     <div style={{fontSize:10,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>🏠 Apartamento confirmado</div>
-                    <div style={{fontSize:13,color:"#0c4a6e",fontWeight:600}}>{fmt(af.checkin)} → {fmt(af.checkout)} · {nights} noches · ${aptTot} USD</div>
+                    <div style={{fontSize:13,color:"#0c4a6e",fontWeight:600}}>
+                      {fmt(af.checkin)} → {fmt(af.checkout)} · {nights} noches · {activePromo?`${activePromo.name} ($${promoBasePrice}${promoExtraNights>0?` + $${promoExtraNightPrice} extra`:""})`:`$${aptTot} USD`}
+                    </div>
                   </div>
                   {/* Boat selection */}
                   <label className="lbl">Selecciona las lanchas</label>
@@ -1179,6 +1241,7 @@ function App(){
                       const on=bf.boats.includes(b.id);
                       const isPromoBoat=activePromo&&b.id===activePromo.boat;
                       const isOtherBoat=activePromo&&b.id!==activePromo.boat;
+                      const freeStayCount=aptStayDays.filter(d=>!blkByBoat[b.id].includes(d)).length;
                       return(
                         <div key={b.id} className={`bsel${on?" on":""}`}
                           onClick={()=>{
@@ -1199,6 +1262,11 @@ function App(){
                           <div className="bsel-body">
                             <div className="bb" style={{fontSize:16,color:"#0f172a"}}>{b.name}</div>
                             <div style={{fontSize:9,color:"#94a3b8",fontWeight:700,letterSpacing:.5}}>{b.capacity} pax máx</div>
+                            {aptStayDays.length>0&&(
+                              <div style={{fontSize:9,fontWeight:700,marginTop:3,color:freeStayCount>0?"#15803d":"#dc2626"}}>
+                                {freeStayCount>0?`✓ Libre ${freeStayCount}/${aptStayDays.length} días de tu estadía`:"Ocupada en tu estadía"}
+                              </div>
+                            )}
                             {isOtherBoat&&<div style={{fontSize:9,color:"#64748b",marginTop:2}}>Precio regular</div>}
                             {isPromoBoat&&<div style={{fontSize:9,color:"#0ea5e9",fontWeight:700,marginTop:2}}>Incluida en promo</div>}
                           </div>
@@ -1530,7 +1598,7 @@ function App(){
                               <img src={sm(b.img)} alt={b.name} className="boat-dates-img"/>
                               <div><div className="bb" style={{fontSize:18,color:"#0f172a"}}>{b.name}</div><div style={{fontSize:11,color:"#94a3b8"}}>{dates.length} día{dates.length!==1?"s":""} seleccionado{dates.length!==1?"s":""}</div></div>
                             </div>
-                            <Cal boatId={bid} sel={dates} onToggle={(ds)=>togDate(bid,ds)} priceFor={(ds)=>b.price(ds,bf.pax[bid]||2)} gcBooked={gcBooked}/>
+                            <Cal boatId={bid} sel={dates} onToggle={(ds)=>togDate(bid,ds)} priceFor={(ds)=>b.price(ds,bf.pax[bid]||2)} gcBooked={gcBooked} initialDate={af.checkin}/>
                             {dates.length>0&&(
                               <div style={{padding:"8px 12px",background:"#f8fafc",borderTop:"1px solid #e2e8f0"}}>
                                 {dates.map(ds=><span key={ds} className="chip" style={{background:SC[getSeason(ds)]}} onClick={()=>togDate(bid,ds)}>{fmt(ds)} {SL[getSeason(ds)].split(" ")[0]} ✕</span>)}
@@ -1593,7 +1661,7 @@ function App(){
                         {dynExtras.map(e=>{const unavail=(e.id==="wifi"&&wifiUnavail)||(e.id==="cava"&&cavaUnavail),on=!unavail&&bf.extras.includes(e.id);return(
                           <div key={e.id} className={`ext-item${on?" on":""}${unavail?" dis":""}`} style={{cursor:unavail?"not-allowed":"pointer",position:"relative"}} onClick={()=>!unavail&&togExt(e.id)}>
                             {unavail&&<div style={{position:"absolute",top:5,right:7,fontSize:9,color:"#ef4444",fontWeight:700}}>NO DISPONIBLE</div>}
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoatDays>extraEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":e.mixedRates?`$${e.total} (${e.qty} días · tarifas según fecha)`:`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoatDays>extraEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
                             <div style={{width:20,height:20,borderRadius:"50%",border:`2px solid ${on?"#0ea5e9":"#e2e8f0"}`,background:on?"#0ea5e9":"transparent",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#fff",flexShrink:0}}>{on&&"✓"}</div>
                           </div>
                         );})}
@@ -1602,16 +1670,14 @@ function App(){
                       <div className="pbox" style={{marginTop:14}}>
                         {mode==="both"&&(activePromo?(
                           <div style={{marginBottom:4}}>
-                            <div className="pr"><span style={{fontWeight:700}}>🎯 {activePromo.name} (base 2n+1 salida)</span><span>${promoBasePrice}</span></div>
+                            <div className="pr"><span style={{fontWeight:700}}>🎯 {activePromo.name} (2 noches + 1 salida)</span><span>${promoBasePrice}</span></div>
                             {promoExtraNights>0&&<div className="pr"><span>{promoExtraNights} noche{promoExtraNights>1?"s":""} extra</span><span>${promoExtraNightPrice}</span></div>}
-                            {promoExtraBoatTotal>0&&<div className="pr"><span>{promoExtraBoatDays.length} salida{promoExtraBoatDays.length>1?"s":""} extra ({BOATS[activePromo.boat].name})</span><span>${promoExtraBoatTotal}</span></div>}
-                            {bf.boats.filter(bid=>bid!==activePromo.boat).map(bid=>{const b=BOATS[bid];const dates=bf.dates[bid]||[];const tot=dates.reduce((s,ds)=>{const pr=b.price(ds,bf.pax[bid]);return s+(pr?pr.p:0);},0);return tot>0?<div key={bid} className="pr"><span>{b.name} ({dates.length} día{dates.length>1?"s":""})</span><span>${tot}</span></div>:null;})}
                           </div>
                         ):(
                           <div className="pr" style={{borderBottom:"1px solid #bae6fd",paddingBottom:6,marginBottom:6}}><span style={{fontWeight:700}}>🏠 Apartamento ({nights}n)</span><span>${aptTot}</span></div>
                         ))}
-                        {bf.boats.map(bid=>{const b=BOATS[bid],dates=bf.dates[bid]||[];if(!dates.length)return null;return(<div key={bid}><div style={{fontSize:9,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",padding:"4px 0 2px"}}>⛵ {b.name}</div>{dates.map(ds=>{const pr=b.price(ds,bf.pax[bid]);return pr?<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)]}}>{SL[getSeason(ds)]}</span></span><span>${pr.p}</span></div>:null;})}</div>);})}
-                        {activeExtras.map(id=>{const e=dynExtras.find(x=>x.id===id);return e?<div key={id} className="pr"><span>{e.label}×{e.qty}{e.note?` (${e.note})`:""}</span><span>${e.price*e.qty}</span></div>:null;})}
+                        {bf.boats.map(bid=>{const b=BOATS[bid],dates=bf.dates[bid]||[];if(!dates.length)return null;return(<div key={bid}><div style={{fontSize:9,color:"#0369a1",fontWeight:900,letterSpacing:1,textTransform:"uppercase",padding:"4px 0 2px"}}>⛵ {b.name}</div>{dates.map((ds,idx)=>{const isPromoInc=activePromo&&bid===activePromo.boat&&idx===0;const pr=b.price(ds,bf.pax[bid]);return pr?<div key={ds} className="pr"><span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)]}}>{SL[getSeason(ds)]}</span></span>{isPromoInc?<span style={{color:"#15803d",fontWeight:700,fontSize:11}}>Incluida en promo</span>:<span>${pr.p}</span>}</div>:null;})}</div>);})}
+                        {activeExtras.map(id=>{const e=dynExtras.find(x=>x.id===id);return e?<div key={id} className="pr"><span>{e.label}×{e.qty}{e.note?` (${e.note})`:""}</span><span>${e.total}</span></div>:null;})}
                         <div className="ptotal"><span style={{fontWeight:700,fontSize:14}}>Total</span><div className="ptnum bb">${activePromo?promoTotal:grandTotal} <span style={{fontFamily:"Lato,sans-serif",fontSize:13,color:"#94a3b8",fontWeight:400}}>USD</span></div></div>
                         <div className="dep">✓ Anticipo: ${activePromo?promoDeposit:grandDeposit} USD (30%)</div>
                       </div>
@@ -1660,19 +1726,19 @@ function App(){
                         </div>
                         {mode==="both"&&(
                           <div className="conf-row" style={{flexDirection:"column",gap:4}}>
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><img src={sm(IA1)} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:6}}/><div><div className="conf-lbl">APARTAMENTO · {nights} noches</div><div className="conf-val">{fmt(af.checkin)} → {fmt(af.checkout)} · ${aptTot} USD</div></div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><img src={sm(IA1)} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:6}}/><div><div className="conf-lbl">APARTAMENTO · {nights} noches</div><div className="conf-val">{fmt(af.checkin)} → {fmt(af.checkout)} · {activePromo?(promoExtraNights>0?`Incluido en promo (+$${promoExtraNightPrice} ${promoExtraNights}n extra)`:"Incluido en promo"):`$${aptTot} USD`}</div></div></div>
                           </div>
                         )}
                         {bf.boats.map(bid=>{
                           const b=BOATS[bid],dates=bf.dates[bid]||[];
                           return(
                             <div key={bid} className="conf-row" style={{flexDirection:"column",gap:4}}>
-                              <div style={{display:"flex",alignItems:"center",gap:8}}><img src={sm(b.img)} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:6}}/><div><div className="conf-lbl">{b.name} · {bf.pax[bid]} pax</div><div style={{display:"flex",flexWrap:"wrap",gap:4,marginTop:3}}>{dates.map(ds=>{const pr=b.price(ds,bf.pax[bid]);return<span key={ds} style={{fontSize:11,background:SC[getSeason(ds)],color:"#fff",borderRadius:50,padding:"2px 8px",fontWeight:700}}>{fmt(ds)} ${pr?.p}</span>;})}</div></div></div>
+                              <div style={{display:"flex",alignItems:"center",gap:8}}><img src={sm(b.img)} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:6}}/><div><div className="conf-lbl">{b.name} · {bf.pax[bid]} pax</div><div style={{display:"flex",flexWrap:"wrap",gap:4,marginTop:3}}>{dates.map((ds,idx)=>{const isPromoInc=activePromo&&bid===activePromo.boat&&idx===0;const pr=b.price(ds,bf.pax[bid]);return<span key={ds} style={{fontSize:11,background:isPromoInc?"#15803d":SC[getSeason(ds)],color:"#fff",borderRadius:50,padding:"2px 8px",fontWeight:700}}>{fmt(ds)} {isPromoInc?"· Incluida":`$${pr?.p}`}</span>;})}</div></div></div>
                             </div>
                           );
                         })}
                         {[["🏝","Cayos",bf.cayos.length>0?bf.cayos.join(" → "):"Los escogeré el día del paseo con el marino"],
-                          ...(activeExtras.length?[["➕","Extras",dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.price*e.qty})`).join(", ")]]:[]),
+                          ...(activeExtras.length?[["➕","Extras",dynExtras.filter(e=>activeExtras.includes(e.id)).map(e=>`${e.label}${e.qty>1?` ×${e.qty}`:""}${e.note?` (${e.note})`:""} ($${e.total})`).join(", ")]]:[]),
                           ["👤","Nombre",nombre],["📞","Teléfono",telefono],...(cedula?[["🪪","Documento",cedula]]:[]),
                           ...(notas?[["📝","Notas",notas]]:[])
                         ].map(([ic,lb,val])=>(
