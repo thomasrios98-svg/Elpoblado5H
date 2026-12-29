@@ -98,15 +98,16 @@ const BOATS={
 };
 const BOOKED={
   kichi:["2026-06-07","2026-06-13"],
-  bebada:["2026-12-26","2026-12-27","2026-12-28","2026-12-29","2026-12-31","2027-01-01","2027-01-02","2027-01-04","2027-01-05","2027-01-16"],
+  bebada:[],
   yamaha:["2026-06-01","2026-06-05","2026-06-06","2026-06-13","2026-06-14","2026-06-23","2026-06-27","2026-07-13","2026-07-18"],
   apt:[],
 };
-const NO_WIFI=["2026-12-31"];
+const NO_WIFI=[];
 
 // ── GOOGLE CALENDAR CONFIG ────────────────────────────────────────────────────
+const AVAILABILITY_API_URL="https://getpublicavailability-tqo56nzbcq-uc.a.run.app";
 const GOOGLE_API_KEY="AIzaSyAdqLVRJMRUnOcUM8mAznpB7yxiy10xUMQ";
-const GOOGLE_CALENDAR_ID="e750ab27eac1f7b000b8d02fc0345135af3648636724bd82ca2c084c743fbb08@group.calendar.google.com"; // calendario público "Reservas El Poblado 5H"
+const GOOGLE_CALENDAR_ID="e750ab27eac1f7b000b8d02fc0345135af3648636724bd82ca2c084c743fbb08@group.calendar.google.com"; // respaldo: calendario público "Reservas El Poblado 5H"
 
 // ── PROMOCIONES ──────────────────────────────────────────────────────────────
 const PROMOS = {
@@ -387,6 +388,27 @@ function App(){
   useEffect(()=>{
     const fetchGCal=async()=>{
       try{
+        const apiRes=await fetch(AVAILABILITY_API_URL);
+        if(apiRes.ok){
+          const apiData=await apiRes.json();
+          if(apiData?.ok&&apiData.booked){
+            const b=apiData.booked;
+            const nb={
+              kichi:[...new Set([...KICHI_TEMP_HOLD,...(b.kichi||[])])],
+              bebada:[...new Set(b.bebada||[])],
+              yamaha:[...new Set(b.yamaha||[])],
+              apt:[...new Set(b.apt||[])],
+              wifi:[...new Set(b.wifi||[])],
+            };
+            console.log("[Disponibilidad] Fechas bloqueadas (calendario principal):",nb);
+            setGcBooked(nb);
+            return;
+          }
+        }
+        console.warn("[Disponibilidad] API primaria no disponible, usando calendario público de respaldo.");
+      }catch(e){console.warn("[Disponibilidad] Error en API primaria, usando respaldo:",e);}
+
+      try{
         const now=new Date().toISOString();
         const url=`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(GOOGLE_CALENDAR_ID)}/events?key=${GOOGLE_API_KEY}&timeMin=${now}&singleEvents=true&maxResults=250&orderBy=startTime`;
         const res=await fetch(url);
@@ -423,7 +445,7 @@ function App(){
             while(cur<checkout){nb.apt.push(cur.toISOString().slice(0,10));cur.setDate(cur.getDate()+1);}
           }
         });
-        console.log("[GCal] Fechas bloqueadas:",nb);
+        console.log("[GCal] Fechas bloqueadas (respaldo):",nb);
         setGcBooked(nb);
       }catch(e){console.warn("[GCal] Fetch falló:",e);}
     };

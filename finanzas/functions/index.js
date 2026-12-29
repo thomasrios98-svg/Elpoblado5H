@@ -568,3 +568,187 @@ exports.syncBridge = onRequest(
     }
   }
 );
+
+const PRIMARY_CALENDAR_ID = 'thomasrios98@gmail.com';
+const CALENDAR_TIMEZONE = 'America/Caracas';
+const AVAILABILITY_CACHE_TTL_MS = 60 * 1000;
+const AVAILABILITY_EXCLUDE_REGEX =
+  /aceite|mantenim|cambio|recordatorio|reparac|mec[aá]nic|taller|an[aá]lisis|cuota|pr[eé]stamo|inter[eé]s|factura|mensualidad|suscripci[oó]n/i;
+let availabilityCache = { expiresAt: 0, payload: null };
+
+async function getCalendarReadonlyToken() {
+  const res = await fetch(
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/calendar.readonly',
+    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(5000) }
+  );
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Metadata token error ${res.status}: ${body.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  if (!data?.access_token) throw new Error('Metadata token vacío.');
+  return data.access_token;
+}
+
+function addDaysYmd(ymd, delta) {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+function classifyCalendarEvents(items) {
+  const sets = {
+    kichi: new Set(),
+    bebada: new Set(),
+    yamaha: new Set(),
+    apt: new Set(),
+    wifi: new Set(),
+  };
+
+  for (const ev of items || []) {
+    if (!ev || ev.status === 'cancelled') continue;
+    const title = (ev.summary || '').trim();
+    if (!title) continue;
+
+    const isExplicitBlock = /^bloqueo\b/i.test(title);
+    if (!isExplicitBlock && AVAILABILITY_EXCLUDE_REGEX.test(title)) continue;
+
+    const desc = (ev.description || '').trim();
+    const startD = (ev.start?.date || ev.start?.dateTime || '').slice(0, 10);
+    const endRaw = (ev.end?.date || ev.end?.dateTime || '').slice(0, 10);
+    if (!startD || !endRaw) continue;
+
+    const hasApto = /apto\s*5h|apartamento\s*(el\s*poblado\s*)?5h|poblado\s*5h|\breserva\s+5h\b/i.test(title);
+    const hasKichi = /kichi/i.test(title);
+    const hasBebada = /bebada/i.test(title);
+    const hasYamaha = /yamaha|sx\s*230/i.test(title);
+    const hasBoat = hasKichi || hasBebada || hasYamaha;
+
+    const wifiScope = hasBoat ? `${title}\n${desc}` : title;
+    const mentionsStarlink = /starlink/i.test(wifiScope);
+    const mentionsBoatWifi = hasBoat && /wi[\s-]?fi/i.test(title) && !hasApto;
+    const excludesWifi = /sin\s+(starlink|wi[\s-]?fi)|no\s+starlink/i.test(wifiScope);
+    const hasWifi = (mentionsStarlink || mentionsBoatWifi) && !excludesWifi;
+
+    if (hasBoat || hasWifi) {
+      let endD = endRaw;
+      if (ev.end?.date) {
+        endD = addDaysYmd(endRaw, -1);
+      } else if (ev.end?.dateTime && ev.end.dateTime.slice(11, 19) === '00:00:00' && endRaw > startD) {
+        endD = addDaysYmd(endRaw, -1);
+      }
+      let cur = startD;
+      for (let i = 0; i < 60 && cur <= endD; i++) {
+        if (hasKichi) sets.kichi.add(cur);
+        if (hasBebada) sets.bebada.add(cur);
+        if (hasYamaha) sets.yamaha.add(cur);
+        if (hasWifi) sets.wifi.add(cur);
+        cur = addDaysYmd(cur, 1);
+      }
+    }
+
+    if (hasApto) {
+      const checkout = ev.end?.date ? addDaysYmd(endRaw, -1) : endRaw;
+      let cur = startD;
+      for (let i = 0; i < 60 && cur < checkout; i++) {
+        sets.apt.add(cur);
+        cur = addDaysYmd(cur, 1);
+      }
+    }
+  }
+
+  return {
+    kichi: [...sets.kichi].sort(),
+    bebada: [...sets.bebada].sort(),
+    yamaha: [...sets.yamaha].sort(),
+    apt: [...sets.apt].sort(),
+    wifi: [...sets.wifi].sort(),
+  };
+}
+
+/**
+ * Endpoint público de solo lectura que consulta directamente el calendario principal
+ * (vía Service Account con permiso `reader`) y devuelve únicamente las fechas ocupadas
+ * por unidad (sin nombres de clientes, teléfonos ni eventos personales).
+ * Elimina por completo la dependencia de Google Apps Script para la disponibilidad web.
+ */
+exports.getPublicAvailability = onRequest(
+  {
+    region: 'us-central1',
+    cors: true,
+    invoker: 'public',
+    timeoutSeconds: 30,
+  },
+  async (req, res) => {
+    if (req.method !== 'GET') {
+      res.status(405).json({ error: 'Solo se permite GET.' });
+      return;
+    }
+
+    const parsedUrl = new URL(req.originalUrl || req.url || '/', 'https://localhost');
+    const forceRefresh = parsedUrl.searchParams.get('refresh') === '1';
+
+    if (!forceRefresh && availabilityCache.payload && Date.now() < availabilityCache.expiresAt) {
+      res.set('Cache-Control', 'public, max-age=60, s-maxage=60');
+      res.status(200).json({ ...availabilityCache.payload, cached: true });
+      return;
+    }
+
+    try {
+      const token = await getCalendarReadonlyToken();
+      const timeMin = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const timeMax = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+
+      const allItems = [];
+      let pageToken = '';
+      for (let page = 0; page < 10; page++) {
+        const params = new URLSearchParams({
+          timeMin,
+          timeMax,
+          singleEvents: 'true',
+          orderBy: 'startTime',
+          maxResults: '250',
+          timeZone: CALENDAR_TIMEZONE,
+        });
+        if (pageToken) params.set('pageToken', pageToken);
+
+        const calUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(PRIMARY_CALENDAR_ID)}/events?${params.toString()}`;
+        const calRes = await fetch(calUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!calRes.ok) {
+          const errBody = await calRes.text().catch(() => '');
+          throw new Error(`Calendar API ${calRes.status}: ${errBody.slice(0, 300)}`);
+        }
+        const data = await calRes.json();
+        if (Array.isArray(data.items)) allItems.push(...data.items);
+        if (!data.nextPageToken) break;
+        pageToken = data.nextPageToken;
+      }
+
+      const booked = classifyCalendarEvents(allItems);
+      const payload = {
+        ok: true,
+        updatedAt: new Date().toISOString(),
+        booked,
+      };
+      availabilityCache = {
+        expiresAt: Date.now() + AVAILABILITY_CACHE_TTL_MS,
+        payload,
+      };
+
+      res.set('Cache-Control', forceRefresh ? 'no-store' : 'public, max-age=60, s-maxage=60');
+      res.status(200).json({ ...payload, cached: false });
+    } catch (err) {
+      logger.error('Error en getPublicAvailability:', err);
+      if (availabilityCache.payload) {
+        res.set('Cache-Control', 'no-store');
+        res.status(200).json({ ...availabilityCache.payload, cached: true, stale: true });
+        return;
+      }
+      res.status(502).json({ ok: false, error: 'No se pudo consultar la disponibilidad.' });
+    }
+  }
+);
+
