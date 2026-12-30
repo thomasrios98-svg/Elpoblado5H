@@ -542,6 +542,7 @@ export default function Reparto() {
     incomes,
     expenses,
     salByMonth,
+    salSpentByMonth,
     pendingComp,
     pendingCompTotal,
     pendingLoans,
@@ -587,7 +588,10 @@ export default function Reparto() {
 
   const ni = nextInterest(today);
   const totals = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, sectionTotal(balances, s.id)]));
-  const salMes = salByMonth[today.slice(0, 7)] || 0;
+  const curMonth = today.slice(0, 7);
+  const salMes = salByMonth[curMonth] || 0;
+  const salGastadoMes = Math.max(0, salSpentByMonth[curMonth] || 0);
+  const salDiffMes = r2(salMes - salGastadoMes);
   const opsShort = weekly - totals.ops;
 
   async function markDone(m, conv) {
@@ -876,7 +880,22 @@ export default function Reparto() {
                   </>
                 )}
                 {s.id === 'sal' && (
-                  <div className="rep-acc"><span>Este mes</span><span>{formatMoney(salMes)} / {formatMoney(REPARTO.salarioTecho)}</span></div>
+                  <div className="rep-sal-cmp">
+                    <div className="rep-acc">
+                      <span>Ganado este mes</span>
+                      <span>{formatMoney(salMes)} / {formatMoney(REPARTO.salarioTecho)}</span>
+                    </div>
+                    <div className="rep-acc">
+                      <span>Gastado este mes</span>
+                      <span>{formatMoney(salGastadoMes)}</span>
+                    </div>
+                    <div className="rep-acc">
+                      <span>{salDiffMes >= 0 ? 'Disponible del mes' : 'Exceso del mes'}</span>
+                      <span className={salDiffMes >= 0 ? 'rep-pos' : 'rep-neg'}>
+                        {salDiffMes >= 0 ? '+' : '-'}{formatMoney(Math.abs(salDiffMes))}
+                      </span>
+                    </div>
+                  </div>
                 )}
                 {s.id === 'ops' && weekly > 0 && (
                   <div className="rep-acc"><span>Pagos semanales típicos</span><span>{formatMoney(weekly)}</span></div>

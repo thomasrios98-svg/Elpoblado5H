@@ -517,6 +517,9 @@ textarea:focus {
 .rep-acc span:last-child { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rep-bar { height: 8px; border-radius: 999px; background: #fff; border: 1px solid var(--border); overflow: hidden; }
 .rep-bar i { display: block; height: 100%; background: var(--income); }
+.rep-sal-cmp { margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--border); display: grid; gap: 3px; }
+.rep-acc span.rep-pos { color: var(--income); font-weight: 600; }
+.rep-acc span.rep-neg { color: var(--expense); font-weight: 600; }
 .rep-pending { border-top: 1px solid var(--border); padding: 12px 0; display: grid; gap: 8px; }
 
 /* Auth / Login */

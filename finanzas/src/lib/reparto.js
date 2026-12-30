@@ -251,7 +251,7 @@ export function allocate({
   const world = worldOf(method);
   const noMin = { binanceDeferred: null, binanceDeferredTotal: 0, binanceReleased: null, binanceReleasedTotal: 0 };
   if (!(base > 0)) {
-    return { asign: {}, extra: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, passThrough: false, ...noMin };
+    return { asign: {}, extra: 0, salEarned: 0, world, cashOwed: null, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, passThrough: false, ...noMin };
   }
 
   // Cobros de paso directo (ej. lancha sustituta): 100% queda en la cuenta operativa del método
@@ -266,6 +266,7 @@ export function allocate({
     return {
       asign: { [opsAcc]: r2(base) },
       extra: 0,
+      salEarned: 0,
       world,
       cashOwed: null,
       comp: null,
@@ -296,6 +297,7 @@ export function allocate({
       return {
         asign: { efectivo: r2(commission + reimbTotal) },
         extra: 0,
+        salEarned: 0,
         world,
         cashOwed,
         comp: null,
@@ -325,6 +327,7 @@ export function allocate({
     return {
       asign,
       extra: 0,
+      salEarned: 0,
       world,
       cashOwed: null,
       comp: null,
@@ -342,7 +345,7 @@ export function allocate({
       mant: r2((base * pct.mant) / 100),
       sal: r2((base * pct.sal) / 100),
     };
-    return { asign: { efectivo: r2(base) }, extra: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, ...noMin };
+    return { asign: { efectivo: r2(base) }, extra: 0, salEarned: 0, world, cashOwed, comp: null, compTotal: 0, loanRepays: [], thirdParty: null, ...noMin };
   }
   const keep = world === 'bs' ? Math.min(Math.max(0, keepUsd), base) : 0;
   const opsOfTotal = (base * pct.ops) / 100;
@@ -374,15 +377,18 @@ export function allocate({
     secAmt.ops = Math.max(0, secAmt.ops - compTotal);
   }
 
-  // 2. Repone automáticamente préstamos internos entre potes (ej. Salario → Préstamo).
-  const loanRepays = applyLoanRepayments(secAmt, pendingLoans);
-
+  // 2. Aplica techo mensual de salario ANTES de reponer préstamos internos,
+  // para que lo que se usa en devolver préstamos de Salario también cuente contra el tope mensual.
   let extra = 0;
   if (salarioMes + secAmt.sal > REPARTO.salarioTecho) {
     extra = Math.min(secAmt.sal, salarioMes + secAmt.sal - REPARTO.salarioTecho);
     secAmt.sal -= extra;
     secAmt.pre += extra;
   }
+  const salEarned = r2(secAmt.sal);
+
+  // 3. Repone automáticamente préstamos internos entre potes (ej. Salario → Préstamo).
+  const loanRepays = applyLoanRepayments(secAmt, pendingLoans);
 
   const acc = WORLD_ACCOUNT[world === 'zelle' ? 'zelle' : 'binance'];
   const asign = { [acc.pre]: secAmt.pre, [acc.mant]: secAmt.mant, [acc.sal]: secAmt.sal };
@@ -400,6 +406,7 @@ export function allocate({
   return {
     asign,
     extra: r2(extra),
+    salEarned,
     world,
     cashOwed: null,
     comp: compTotal > 0 ? comp : null,
@@ -430,6 +437,7 @@ export function expenseAccount(mv) {
 export function computeReparto(movements, repartoMovs) {
   const balances = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, 0]));
   const salByMonth = {};
+  const salSpentByMonth = {};
   const incomes = [];
   const expenses = [];
   const pendingComp = { pre: 0, mant: 0, sal: 0 };
@@ -451,6 +459,14 @@ export function computeReparto(movements, repartoMovs) {
       if (t.a in balances) balances[t.a] += amt;
       const fromSec = ACC_SEC[t.de];
       const toSec = ACC_SEC[t.a];
+      const trMonth = (t.fecha || '').slice(0, 7);
+      if (trMonth && amt > 0) {
+        if (fromSec === 'sal' && !toSec) {
+          salSpentByMonth[trMonth] = r2((salSpentByMonth[trMonth] || 0) + amt);
+        } else if (!fromSec && toSec === 'sal') {
+          salSpentByMonth[trMonth] = r2((salSpentByMonth[trMonth] || 0) - amt);
+        }
+      }
       if (t.reponer && fromSec && toSec && fromSec !== toSec && amt > 0) {
         // Préstamo interno: `toSec` tomó plata de `fromSec`, así que `toSec` le debe a `fromSec`.
         addInternalDebt(pendingLoans, toSec, fromSec, amt);
@@ -530,7 +546,7 @@ export function computeReparto(movements, repartoMovs) {
             reduceInternalDebt(pendingLoans, rep.debtor, rep.creditor, rep.amount);
           }
         }
-        salByMonth[month] = salarioMes + (res.asign.eth || 0) + (res.asign.bofa4962 || 0);
+        salByMonth[month] = r2(salarioMes + (res.salEarned || 0));
         for (const [k, v] of Object.entries(res.asign)) balances[k] += v;
       }
       incomes.push({ mv, ...res, salarioMesAntes: salarioMes, compAntes, loansAntes, thirdPartyAdvAntes, binanceAntes, pendingBs });
@@ -564,6 +580,7 @@ export function computeReparto(movements, repartoMovs) {
       }
       const acc = expenseAccount(mv);
       if (!acc) continue;
+      const expMonth = (mv.date || '').slice(0, 7);
       if (acc === 'banesco') {
         // Si hay saldo en Bs se usa primero; el resto sale de Binance según la categoría (nunca deja Bs en negativo).
         const fromBs = r2(Math.min(Math.max(0, balances.banesco), amt));
@@ -571,9 +588,15 @@ export function computeReparto(movements, repartoMovs) {
         const binanceAcc = WORLD_ACCOUNT.binance[expenseSection(mv)];
         if (fromBs > 0) balances.banesco -= fromBs;
         if (fromBinance > 0) balances[binanceAcc] -= fromBinance;
+        if (expMonth && fromBinance > 0 && expenseSection(mv) === 'sal') {
+          salSpentByMonth[expMonth] = r2((salSpentByMonth[expMonth] || 0) + fromBinance);
+        }
         expenses.push({ mv, acc: fromBs >= amt ? 'banesco' : fromBs > 0 ? 'banesco' : binanceAcc });
       } else {
         balances[acc] -= amt;
+        if (expMonth && ACC_SEC[acc] === 'sal') {
+          salSpentByMonth[expMonth] = r2((salSpentByMonth[expMonth] || 0) + amt);
+        }
         expenses.push({ mv, acc });
       }
     }
@@ -590,6 +613,7 @@ export function computeReparto(movements, repartoMovs) {
     incomes,
     expenses,
     salByMonth,
+    salSpentByMonth,
     pendingComp,
     pendingCompTotal,
     pendingLoans,
