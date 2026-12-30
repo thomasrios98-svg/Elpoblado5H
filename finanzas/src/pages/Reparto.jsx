@@ -26,6 +26,8 @@ import {
   fetchParaleloRate,
   nextInterest,
   sectionTotal,
+  simulateGroupReparto,
+  splitGroupBsConversion,
   weeklyOpsNeed,
 } from '../lib/reparto';
 
@@ -54,8 +56,54 @@ function formatCoinsMap(map) {
     .join(' · ');
 }
 
+function ThirdPartyBreakdownItem({ summary, method }) {
+  if (!summary) return null;
+  const reimbText =
+    summary.reimb && summary.reimb.length > 0
+      ? summary.reimb.map((r) => `${SEC_LABEL[r.sec] || r.sec} ${formatMoney(r.amount)}`).join(' · ')
+      : '';
+  return (
+    <li>
+      <div className="rep-tp-box">
+        <div className="rep-tp-head">
+          <strong>Desglose La Bebada (Diego · {summary.commissionPct}% / {100 - summary.commissionPct}%)</strong>
+          <span>{formatMoney(summary.usdtNet)} {method === 'pago_movil' || method === 'binance' ? 'USDT' : 'USD'}</span>
+        </div>
+        <div className="rep-tp-row">
+          <span>Tu comisión ({summary.commissionPct}%) → Préstamo</span>
+          <span>{formatMoney(summary.commission)} <em>(incluida arriba)</em></span>
+        </div>
+        {summary.reimbTotal > 0 && (
+          <div className="rep-tp-row">
+            <span>Reembolso de adelantos a Diego ({reimbText})</span>
+            <span>{formatMoney(summary.reimbTotal)} <em>(incluido arriba)</em></span>
+          </div>
+        )}
+        <div className="rep-tp-row">
+          <span>Parte neta para apartar a Diego</span>
+          <span>
+            <strong>{formatMoney(summary.ownerNetForDiego)}</strong> · <Link to="/bebada">Ver La Bebada →</Link>
+          </span>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 /** Pasos a seguir para repartir un ingreso (asign = cuenta → monto). */
-function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thirdParty, binanceDeferred, binanceReleased }) {
+function Steps({
+  method,
+  asign,
+  extra,
+  bs,
+  cashOwed,
+  compTotal,
+  loanRepays,
+  thirdParty,
+  thirdPartySummary,
+  binanceDeferred,
+  binanceReleased,
+}) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
   if (thirdParty) {
@@ -128,13 +176,16 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
             </div>
           </li>
         )}
-        <li>
-          Lo demás queda en Chase ({formatMoney((asign.chase_mant || 0) + (asign.chase_ops || 0))}):
-          <div className="rep-moves">
-            <Move acc="chase_mant" amount={asign.chase_mant || 0} why="Mantenimiento" />
-            <Move acc="chase_ops" amount={asign.chase_ops || 0} why="Operación" />
-          </div>
-        </li>
+        {((asign.chase_mant || 0) + (asign.chase_ops || 0)) > 0 && (
+          <li>
+            Lo demás queda en Chase ({formatMoney((asign.chase_mant || 0) + (asign.chase_ops || 0))}):
+            <div className="rep-moves">
+              <Move acc="chase_mant" amount={asign.chase_mant || 0} why="Mantenimiento" />
+              <Move acc="chase_ops" amount={asign.chase_ops || 0} why="Operación" />
+            </div>
+          </li>
+        )}
+        <ThirdPartyBreakdownItem summary={thirdPartySummary} method={method} />
       </ol>
     );
   }
@@ -167,7 +218,8 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
       {bs && bs.keepBs > 0 && <li>Quedan/se usaron {bs.keepBs.toLocaleString('es-VE')} Bs en cuenta para gastos en Bs.</li>}
       {bs && bs.convBs > 0 && (
         <li>
-          Cambia {bs.convBs.toLocaleString('es-VE')} Bs a USDT en Binance (te llegan unos {formatMoney(bs.usdtNet)}).
+          Cambia <strong>{bs.convBs.toLocaleString('es-VE')} Bs</strong> a USDT en Binance en un solo cambio (te llegan unos{' '}
+          <strong>{formatMoney(bs.usdtNet)}</strong>).
         </li>
       )}
       {(asign.usdt || 0) < 0 && (
@@ -178,7 +230,11 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
       )}
       {hasBinanceMoves && (
         <li>
-          {method === 'pago_movil' ? 'En Binance, repártelo así:' : 'Desde donde te llegó en Binance, repártelo así:'}
+          {method === 'pago_movil'
+            ? thirdPartySummary
+              ? 'En Binance, reparte tus fondos así (ya suma tus lanchas + comisión/reembolsos de La Bebada):'
+              : 'En Binance, repártelo así:'
+            : 'Desde donde te llegó en Binance, repártelo así:'}
           <div className="rep-moves">
             {(asign.usdt || 0) > 0 && (
               <Move acc="usdt" amount={asign.usdt} why={binanceDeferred ? 'Préstamo + reservas < $5' : 'Préstamo'} loan />
@@ -189,6 +245,7 @@ function Steps({ method, asign, extra, bs, cashOwed, compTotal, loanRepays, thir
           </div>
         </li>
       )}
+      <ThirdPartyBreakdownItem summary={thirdPartySummary} method={method} />
     </ol>
   );
 }
@@ -329,11 +386,16 @@ function PendingItem({ item, rates, autoSpentBs, onDone }) {
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
-/** Varios cobros pendientes del mismo método (ej. combo Apto 5H + Kichi) agrupados en una sola transacción. */
-function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit }) {
-  // Orden cronológico para usar el estado inicial (`*Antes`) del primer cobro del grupo.
-  const ordered = items.slice().reverse();
-  const first = ordered[0];
+/** Varios cobros pendientes del mismo método (incluyendo propios + La Bebada) agrupados en una sola transacción. */
+function PendingGroup({ items, method, rates, autoSpentBs, movements, repartoMovs, onDoneGroup, onSplit }) {
+  // Orden cronológico para simular y guardar en el mismo orden que `computeReparto`.
+  const ordered = useMemo(() => items.slice().reverse(), [items]);
+  const ownItems = useMemo(() => ordered.filter((i) => !isThirdPartyUnit(i.mv.unit)), [ordered]);
+  const tpItems = useMemo(() => ordered.filter((i) => isThirdPartyUnit(i.mv.unit)), [ordered]);
+  const isMixed = ownItems.length > 0 && tpItems.length > 0;
+  const ownAmount = r2(ownItems.reduce((s, i) => s + Number(i.mv.amount || 0), 0));
+  const tpAmount = r2(tpItems.reduce((s, i) => s + Number(i.mv.amount || 0), 0));
+
   const needsRate =
     method === 'pago_movil' &&
     ordered.some((i) => !(i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number'));
@@ -361,39 +423,15 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
   }, [needsRate, keepBsEdited, autoSpentBs?.usd, bcv]);
 
   const totalBs = ordered.reduce((s, i) => s + (i.mv.reparto?.bs || Number(i.mv.amount || 0) * Number(bcv || 0)), 0);
-  const conv = needsRate ? bsConversion({ bs: totalBs, bcv: Number(bcv), binance: Number(binance), keepBs }) : null;
-
-  const existingBase = r2(
-    ordered.reduce((s, i) => {
-      if (i.mv.method === 'pago_movil' && i.mv.reparto && typeof i.mv.reparto.usdtNet === 'number') {
-        return s + i.mv.reparto.usdtNet + (i.mv.reparto.keepUsd || 0);
-      }
-      return s + Number(i.mv.amount || 0);
-    }, 0)
+  const conv = useMemo(
+    () => (needsRate ? bsConversion({ bs: totalBs, bcv: Number(bcv), binance: Number(binance), keepBs }) : null),
+    [needsRate, totalBs, bcv, binance, keepBs]
   );
-  const existingKeepUsd = r2(ordered.reduce((s, i) => s + (i.mv.reparto?.keepUsd || 0), 0));
 
-  const shown = needsRate
-    ? conv
-      ? allocate({
-          method,
-          base: r2(conv.usdtNet + conv.keepUsd),
-          keepUsd: conv.keepUsd,
-          salarioMes: first.salarioMesAntes,
-          pendingComp: first.compAntes,
-          pendingLoans: first.loansAntes,
-          pendingBinance: first.binanceAntes,
-        })
-      : null
-    : allocate({
-        method,
-        base: existingBase,
-        keepUsd: existingKeepUsd,
-        salarioMes: first.salarioMesAntes,
-        pendingComp: first.compAntes,
-        pendingLoans: first.loansAntes,
-        pendingBinance: first.binanceAntes,
-      });
+  const shown = useMemo(() => {
+    if (needsRate && !conv) return null;
+    return simulateGroupReparto(ordered, movements, repartoMovs, conv);
+  }, [needsRate, conv, ordered, movements, repartoMovs]);
 
   const bsInfo = needsRate
     ? conv
@@ -404,6 +442,9 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
           usdtNet: r2(ordered.reduce((s, i) => s + (i.mv.reparto?.usdtNet || 0), 0)),
         }
       : null;
+
+  const split = shown?.split || null;
+  const ownFxLoss = split ? split.ownPerdida : conv?.perdida || 0;
 
   async function done() {
     setBusy(true);
@@ -431,13 +472,38 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
           </button>
         </div>
       </div>
-      <div className="text-muted" style={{ fontSize: 12, marginTop: 4 }}>
-        {ordered.map((i) => (
-          <div key={i.mv.id}>
-            • {formatDate(i.mv.date)} · {UNIT_LABELS[i.mv.unit] || i.mv.unit} · {formatMoney(i.mv.amount)} — {i.mv.description}
+      {isMixed ? (
+        <div className="rep-grp-list">
+          <div className="rep-grp-sub">
+            <div className="rep-grp-sub-head">
+              Tus unidades ({ownItems.length} · {formatMoney(ownAmount)})
+            </div>
+            {ownItems.map((i) => (
+              <div key={i.mv.id}>
+                • {formatDate(i.mv.date)} · {UNIT_LABELS[i.mv.unit] || i.mv.unit} · {formatMoney(i.mv.amount)} — {i.mv.description}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+          <div className="rep-grp-sub tp">
+            <div className="rep-grp-sub-head">
+              La Bebada · 80/20 ({tpItems.length} · {formatMoney(tpAmount)})
+            </div>
+            {tpItems.map((i) => (
+              <div key={i.mv.id}>
+                • {formatDate(i.mv.date)} · {UNIT_LABELS[i.mv.unit] || i.mv.unit} · {formatMoney(i.mv.amount)} — {i.mv.description}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="text-muted" style={{ fontSize: 12, marginTop: 4 }}>
+          {ordered.map((i) => (
+            <div key={i.mv.id}>
+              • {formatDate(i.mv.date)} · {UNIT_LABELS[i.mv.unit] || i.mv.unit} · {formatMoney(i.mv.amount)} — {i.mv.description}
+            </div>
+          ))}
+        </div>
+      )}
       {needsRate && (
         <div className="form-grid" style={{ marginTop: 8 }}>
           <div className="field">
@@ -468,21 +534,33 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
             />
             {autoSpentBs?.usd > 0 && (
               <span className="rep-hint">
-                Auto-descontado: {formatMoney(autoSpentBs.usd)} (ya usados de tu saldo en Bs)
+                Auto-descontado: {formatMoney(autoSpentBs.usd)} (ya usados de tu saldo en Bs{isMixed ? ' · se aplica a tus unidades' : ''})
               </span>
             )}
           </div>
         </div>
       )}
       {needsRate && conv && (
-        <div className={'rep-note ' + (conv.perdida >= 0.01 ? 'warn' : 'ok')}>
+        <div className={'rep-note ' + (ownFxLoss >= 0.01 ? 'warn' : 'ok')}>
           {conv.bs.toLocaleString('es-VE')} Bs
           {conv.keepBs > 0 ? ` (${conv.keepBs.toLocaleString('es-VE')} Bs en cuenta · quedan ${conv.convBs.toLocaleString('es-VE')} Bs para Binance)` : ''}.{' '}
-          {conv.convBs <= 0
-            ? 'Todo se queda en cuenta (Bs), no hace falta cambiar a Binance.'
-            : conv.perdida >= 0.01
-              ? `Al cambiar los ${conv.convBs.toLocaleString('es-VE')} Bs se pierden ${formatMoney(conv.perdida)} (${conv.perdidaPct.toFixed(1)}%): se registra un gasto "Diferencia cambiaria" y en Binance se reparten ${formatMoney(conv.usdtNet)} de una sola vez.`
-              : `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)} de una sola vez.`}
+          {conv.convBs <= 0 ? (
+            'Todo se queda en cuenta (Bs), no hace falta cambiar a Binance.'
+          ) : isMixed && split ? (
+            <>
+              En un solo cambio recibes <strong>{formatMoney(conv.usdtNet)} USDT</strong> ({formatMoney(split.ownUsdtNet)} tuyos +{' '}
+              {formatMoney(split.tpUsdtNet)} La Bebada).{' '}
+              {ownFxLoss >= 0.01
+                ? `Diferencia cambiaria solo de tus unidades: ${formatMoney(ownFxLoss)} (La Bebada se reparte directo sobre sus ${formatMoney(split.tpUsdtNet)} USDT netos).`
+                : 'Sin pérdida cambiaria en tus unidades.'}
+            </>
+          ) : !shown?.hasOwn ? (
+            `Al cambiar los ${conv.convBs.toLocaleString('es-VE')} Bs recibes ${formatMoney(conv.usdtNet)} USDT netos para repartir 80/20 en La Bebada (sin cargo cambiario a tus unidades propias).`
+          ) : ownFxLoss >= 0.01 ? (
+            `Al cambiar los ${conv.convBs.toLocaleString('es-VE')} Bs se pierden ${formatMoney(ownFxLoss)} (${conv.perdidaPct.toFixed(1)}%): se registra un gasto "Diferencia cambiaria" y en Binance se reparten ${formatMoney(conv.usdtNet)} de una sola vez.`
+          ) : (
+            `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)} de una sola vez.`
+          )}
         </div>
       )}
       {shown && (
@@ -491,10 +569,11 @@ function PendingGroup({ items, method, rates, autoSpentBs, onDoneGroup, onSplit 
           asign={shown.asign}
           extra={shown.extra}
           bs={bsInfo}
-          cashOwed={shown.cashOwed}
+          cashOwed={null}
           compTotal={shown.compTotal}
           loanRepays={shown.loanRepays}
-          thirdParty={shown.thirdParty}
+          thirdParty={null}
+          thirdPartySummary={shown.thirdPartySummary}
           binanceDeferred={shown.binanceDeferred}
           binanceReleased={shown.binanceReleased}
         />
@@ -629,46 +708,37 @@ export default function Reparto() {
   }
 
   async function markGroupDone(items, conv) {
-    const totalAmt = items.reduce((s, i) => s + Number(i.mv.amount || 0), 0);
-    if (conv && totalAmt > 0) {
-      let remBs = conv.bs;
-      let remKeepBs = conv.keepBs;
-      let remKeepUsd = conv.keepUsd;
-      let remUsdt = conv.usdtNet;
-      for (let idx = 0; idx < items.length; idx++) {
-        const m = items[idx].mv;
-        const isLast = idx === items.length - 1;
-        const ratio = Number(m.amount || 0) / totalAmt;
-        const bsPart = isLast ? r2(remBs) : r2(conv.bs * ratio);
-        const keepBsPart = isLast ? r2(remKeepBs) : r2(conv.keepBs * ratio);
-        const keepUsdPart = isLast ? r2(remKeepUsd) : r2(conv.keepUsd * ratio);
-        const usdtPart = isLast ? r2(remUsdt) : r2(conv.usdtNet * ratio);
-        remBs = r2(remBs - bsPart);
-        remKeepBs = r2(remKeepBs - keepBsPart);
-        remKeepUsd = r2(remKeepUsd - keepUsdPart);
-        remUsdt = r2(remUsdt - usdtPart);
+    const split = conv ? splitGroupBsConversion(items, conv) : null;
+    if (conv && split) {
+      const partById = new Map(split.parts.map((p) => [p.id, p]));
+      for (const item of items) {
+        const m = item.mv;
+        const p = partById.get(m.id);
+        if (!p) continue;
         await updateMovement(m.id, {
           repartido: true,
           reparto: {
-            bs: bsPart,
-            bcv: conv.bcv,
-            binance: conv.binance,
-            keepBs: keepBsPart,
-            keepUsd: keepUsdPart,
-            usdtNet: usdtPart,
+            bs: p.bs,
+            bcv: p.bcv,
+            binance: p.binance,
+            keepBs: p.keepBs,
+            keepUsd: p.keepUsd,
+            usdtNet: p.usdtNet,
           },
         });
       }
-      if (conv.perdida >= 0.01) {
-        const latestDate = items[items.length - 1].mv.date;
-        const labels = items.map((i) => UNIT_LABELS[i.mv.unit] || i.mv.unit).join(' + ');
+      // Diferencia cambiaria solo sobre unidades propias (en La Bebada el 80/20 ya va sobre sus USDT netos).
+      if (split.ownPerdida >= 0.01 && split.ownCount > 0) {
+        const ownItems = items.filter((i) => !isThirdPartyUnit(i.mv.unit));
+        const latestDate = ownItems[ownItems.length - 1].mv.date;
+        const labels = ownItems.map((i) => UNIT_LABELS[i.mv.unit] || i.mv.unit).join(' + ');
         await addMovement({
           type: 'expense',
           date: latestDate,
-          amount: conv.perdida,
+          amount: split.ownPerdida,
           method: 'pago_movil',
           description: `Diferencia cambiaria BCV → Binance (${labels})`,
-          note: `${conv.convBs.toLocaleString('es-VE')} Bs cambiados juntos: BCV ${conv.bcv} vs Binance ${conv.binance}`,
+          note: `${split.ownConvBs.toLocaleString('es-VE')} Bs propios cambiados juntos: BCV ${conv.bcv} vs Binance ${conv.binance}`,
           category: 'Diferencia cambiaria',
           scope: 'general',
           unit: null,
@@ -695,14 +765,14 @@ export default function Reparto() {
     return { usd };
   }, [pending, balances.banesco]);
 
-  // Agrupa cobros pendientes propios del mismo método (ej. combo Apto 5H + Kichi en Pago Móvil)
-  // para repartirlos en una sola transacción.
+  // Agrupa cobros pendientes del mismo método (incluyendo propios + La Bebada)
+  // para hacer un solo cambio en Binance / una sola transferencia manteniendo el orden por origen.
   const pendingDisplay = useMemo(() => {
     const groups = new Map();
     const out = [];
     for (const item of pending) {
       const m = item.mv.method;
-      const groupable = m !== 'efectivo' && !item.thirdParty && !splitMethods[m];
+      const groupable = m !== 'efectivo' && !splitMethods[m];
       if (!groupable) {
         out.push({ kind: 'single', key: item.mv.id, item });
         continue;
@@ -812,7 +882,21 @@ export default function Reparto() {
 
       <div className="rep-top">
         <div className="card">
-          <div className="section-title">Por repartir {pending.length > 0 && `(${pending.length})`}</div>
+          <div
+            className="section-title"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+          >
+            <span>Por repartir {pending.length > 0 && `(${pending.length})`}</span>
+            {Object.values(splitMethods).some(Boolean) && (
+              <button
+                type="button"
+                className="btn secondary small"
+                onClick={() => setSplitMethods({})}
+              >
+                Agrupar de nuevo
+              </button>
+            )}
+          </div>
           {pending.length === 0 ? (
             <div className="empty-state">
               Nada pendiente. Cuando registres un cobro en Movimientos, aparece aquí con lo que tienes que mover a cada cuenta.
@@ -826,6 +910,8 @@ export default function Reparto() {
                   method={entry.method}
                   rates={rates}
                   autoSpentBs={entry.method === 'pago_movil' ? autoSpentByKey[entry.key] || null : null}
+                  movements={movements}
+                  repartoMovs={repartoMovs}
                   onDoneGroup={markGroupDone}
                   onSplit={() => setSplitMethods((s) => ({ ...s, [entry.method]: true }))}
                 />

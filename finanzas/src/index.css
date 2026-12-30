@@ -521,6 +521,15 @@ textarea:focus {
 .rep-acc span.rep-pos { color: var(--income); font-weight: 600; }
 .rep-acc span.rep-neg { color: var(--expense); font-weight: 600; }
 .rep-pending { border-top: 1px solid var(--border); padding: 12px 0; display: grid; gap: 8px; }
+.rep-grp-list { display: grid; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+.rep-grp-sub { display: grid; gap: 2px; }
+.rep-grp-sub-head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--primary); }
+.rep-grp-sub.tp .rep-grp-sub-head { color: var(--warning); }
+.rep-tp-box { margin-top: 4px; padding: 8px 10px; border: 1px solid #ead8b7; background: #fdf9f0; border-radius: 8px; display: grid; gap: 4px; font-size: 12px; }
+.rep-tp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--text); }
+.rep-tp-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--text-muted); }
+.rep-tp-row span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+.rep-tp-row em { font-style: normal; color: var(--text-muted); font-size: 11px; }
 
 /* Auth / Login */
 .login-shell {

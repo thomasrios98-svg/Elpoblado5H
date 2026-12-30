@@ -862,3 +862,221 @@ export async function fetchParaleloRate() {
   if (!(rate > 0)) throw new Error('Sin tasa');
   return { rate, date: data.fechaActualizacion || null };
 }
+
+/**
+ * Divide una conversión única de Bs → USDT entre varios cobros agrupados (propios + La Bebada).
+ * Prioriza absorber `keepBs` (Bs usados o dejados en cuenta) con los cobros propios primero,
+ * para no tocar los Bs de terceros (Diego) salvo que exceda los cobros propios.
+ * Calcula `ownPerdida` solo sobre la porción convertida de unidades propias.
+ */
+export function splitGroupBsConversion(ordered, conv) {
+  if (!conv || !Array.isArray(ordered) || ordered.length === 0) return null;
+  const n = ordered.length;
+  const rawBs = ordered.map((i) => i.mv.reparto?.bs || r2(Number(i.mv.amount || 0) * conv.bcv));
+  const rawSum = r2(rawBs.reduce((s, v) => s + v, 0));
+  const bsParts = rawBs.slice();
+  if (n > 0 && Math.abs(conv.bs - rawSum) > 0.001) {
+    bsParts[n - 1] = r2(Math.max(0, bsParts[n - 1] + (conv.bs - rawSum)));
+  }
+
+  const ownIdxs = [];
+  const tpIdxs = [];
+  for (let i = 0; i < n; i++) {
+    if (isThirdPartyUnit(ordered[i].mv.unit)) tpIdxs.push(i);
+    else ownIdxs.push(i);
+  }
+
+  const ownBsTotal = r2(ownIdxs.reduce((s, idx) => s + bsParts[idx], 0));
+  const tpBsTotal = r2(tpIdxs.reduce((s, idx) => s + bsParts[idx], 0));
+  const ownKeepBsTotal = r2(Math.min(conv.keepBs, ownBsTotal));
+  const tpKeepBsTotal = r2(Math.min(Math.max(0, r2(conv.keepBs - ownKeepBsTotal)), tpBsTotal));
+
+  const keepBsParts = new Array(n).fill(0);
+  function prorate(idxs, totalToAssign, totalWeight) {
+    if (idxs.length === 0 || !(totalToAssign > 0) || !(totalWeight > 0)) return;
+    let rem = totalToAssign;
+    for (let k = 0; k < idxs.length; k++) {
+      const idx = idxs[k];
+      const part =
+        k === idxs.length - 1
+          ? r2(Math.min(bsParts[idx], rem))
+          : r2(Math.min(bsParts[idx], (totalToAssign * bsParts[idx]) / totalWeight));
+      keepBsParts[idx] = part;
+      rem = r2(rem - part);
+    }
+  }
+  prorate(ownIdxs, ownKeepBsTotal, ownBsTotal);
+  prorate(tpIdxs, tpKeepBsTotal, tpBsTotal);
+
+  const convBsParts = bsParts.map((b, idx) => r2(Math.max(0, b - keepBsParts[idx])));
+  const keepUsdParts = keepBsParts.map((kb) => (conv.bcv > 0 ? r2(kb / conv.bcv) : 0));
+  const usdtParts = convBsParts.map((cb) => (conv.binance > 0 ? r2(cb / conv.binance) : 0));
+
+  // Ajusta centavos residuales para cuadrar exacto con conv.keepUsd y conv.usdtNet.
+  const keepUsdSum = r2(keepUsdParts.reduce((s, v) => s + v, 0));
+  const lastKeepIdx = [...ownIdxs, ...tpIdxs].reverse().find((idx) => keepBsParts[idx] > 0);
+  if (lastKeepIdx !== undefined && Math.abs(conv.keepUsd - keepUsdSum) > 0.001) {
+    keepUsdParts[lastKeepIdx] = r2(Math.max(0, keepUsdParts[lastKeepIdx] + (conv.keepUsd - keepUsdSum)));
+  }
+
+  const usdtSum = r2(usdtParts.reduce((s, v) => s + v, 0));
+  const lastConvIdx = [...ownIdxs, ...tpIdxs].reverse().find((idx) => convBsParts[idx] > 0);
+  if (lastConvIdx !== undefined && Math.abs(conv.usdtNet - usdtSum) > 0.001) {
+    usdtParts[lastConvIdx] = r2(Math.max(0, usdtParts[lastConvIdx] + (conv.usdtNet - usdtSum)));
+  }
+
+  const parts = ordered.map((item, idx) => ({
+    id: item.mv.id,
+    isThirdParty: isThirdPartyUnit(item.mv.unit),
+    bs: bsParts[idx],
+    bcv: conv.bcv,
+    binance: conv.binance,
+    keepBs: keepBsParts[idx],
+    keepUsd: keepUsdParts[idx],
+    convBs: convBsParts[idx],
+    usdtNet: usdtParts[idx],
+  }));
+
+  const ownConvBs = r2(ownIdxs.reduce((s, idx) => s + convBsParts[idx], 0));
+  const ownUsdtNet = r2(ownIdxs.reduce((s, idx) => s + usdtParts[idx], 0));
+  const ownPerdida = ownConvBs > 0 && conv.bcv > 0 ? r2(Math.max(0, ownConvBs / conv.bcv - ownUsdtNet)) : 0;
+  const tpConvBs = r2(tpIdxs.reduce((s, idx) => s + convBsParts[idx], 0));
+  const tpUsdtNet = r2(tpIdxs.reduce((s, idx) => s + usdtParts[idx], 0));
+
+  return {
+    parts,
+    ownCount: ownIdxs.length,
+    tpCount: tpIdxs.length,
+    ownBsTotal,
+    ownKeepBsTotal,
+    ownConvBs,
+    ownUsdtNet,
+    ownPerdida,
+    tpBsTotal,
+    tpKeepBsTotal,
+    tpConvBs,
+    tpUsdtNet,
+  };
+}
+
+/**
+ * Simula el reparto conjunto de varios cobros pendientes (propios y/o La Bebada)
+ * usando `computeReparto` real para reflejar con exactitud préstamos internos,
+ * reembolsos de terceros y mínimo de $5 en Binance.
+ */
+export function simulateGroupReparto(ordered, movements, repartoMovs, conv) {
+  if (!Array.isArray(ordered) || ordered.length === 0) return null;
+  const split = conv ? splitGroupBsConversion(ordered, conv) : null;
+  const partById = new Map((split?.parts || []).map((p) => [p.id, p]));
+  const orderedIds = new Set(ordered.map((i) => i.mv.id));
+
+  const simMovements = movements.map((m) => {
+    if (!orderedIds.has(m.id)) return m;
+    const p = partById.get(m.id);
+    if (p) {
+      return {
+        ...m,
+        repartido: true,
+        reparto: {
+          bs: p.bs,
+          bcv: p.bcv,
+          binance: p.binance,
+          keepBs: p.keepBs,
+          keepUsd: p.keepUsd,
+          usdtNet: p.usdtNet,
+        },
+      };
+    }
+    return { ...m, repartido: true };
+  });
+
+  const sim = computeReparto(simMovements, repartoMovs);
+  const simItems = ordered.map((i) => sim.incomes.find((inc) => inc.mv.id === i.mv.id)).filter(Boolean);
+
+  const asign = {};
+  const loanMap = new Map();
+  const reimbMap = new Map();
+  const netBinCoin = { sol: 0, eth: 0, btc: 0 };
+  let extra = 0;
+  let compTotal = 0;
+  let tpCount = 0;
+  let tpCommission = 0;
+  let tpOwnerShare = 0;
+  let tpReimbTotal = 0;
+  let tpOwnerNetForDiego = 0;
+  let tpCommissionPct = 20;
+
+  for (const inc of simItems) {
+    for (const [acc, val] of Object.entries(inc.asign || {})) {
+      asign[acc] = r2((asign[acc] || 0) + val);
+    }
+    extra = r2(extra + (inc.extra || 0));
+    compTotal = r2(compTotal + (inc.compTotal || 0));
+    for (const rep of inc.loanRepays || []) {
+      const key = `${rep.debtor}->${rep.creditor}`;
+      const cur = loanMap.get(key) || { debtor: rep.debtor, creditor: rep.creditor, amount: 0 };
+      cur.amount = r2(cur.amount + rep.amount);
+      loanMap.set(key, cur);
+    }
+    if (inc.binanceDeferred) {
+      for (const [c, v] of Object.entries(inc.binanceDeferred)) netBinCoin[c] = r2((netBinCoin[c] || 0) + v);
+    }
+    if (inc.binanceReleased) {
+      for (const [c, v] of Object.entries(inc.binanceReleased)) netBinCoin[c] = r2((netBinCoin[c] || 0) - v);
+    }
+    if (inc.thirdParty) {
+      tpCount++;
+      tpCommissionPct = inc.thirdParty.commissionPct;
+      tpCommission = r2(tpCommission + inc.thirdParty.commission);
+      tpOwnerShare = r2(tpOwnerShare + inc.thirdParty.ownerShare);
+      tpReimbTotal = r2(tpReimbTotal + inc.thirdParty.reimbTotal);
+      tpOwnerNetForDiego = r2(tpOwnerNetForDiego + inc.thirdParty.ownerNetForDiego);
+      for (const r of inc.thirdParty.reimb || []) {
+        const key = `${r.sec}:${r.acc}`;
+        const cur = reimbMap.get(key) || { sec: r.sec, acc: r.acc, amount: 0 };
+        cur.amount = r2(cur.amount + r.amount);
+        reimbMap.set(key, cur);
+      }
+    }
+  }
+
+  for (const k of Object.keys(asign)) {
+    if (!asign[k]) delete asign[k];
+  }
+
+  const binanceDeferred = {};
+  const binanceReleased = {};
+  for (const [c, v] of Object.entries(netBinCoin)) {
+    if (v > 0.005) binanceDeferred[c] = r2(v);
+    else if (v < -0.005) binanceReleased[c] = r2(Math.abs(v));
+  }
+
+  const thirdPartySummary =
+    tpCount > 0
+      ? {
+          count: tpCount,
+          commissionPct: tpCommissionPct,
+          commission: tpCommission,
+          ownerShare: tpOwnerShare,
+          reimb: [...reimbMap.values()],
+          reimbTotal: tpReimbTotal,
+          ownerNetForDiego: tpOwnerNetForDiego,
+          usdtNet: split ? split.tpUsdtNet : r2(tpCommission + tpOwnerShare),
+          bsTotal: split ? split.tpBsTotal : 0,
+          convBs: split ? split.tpConvBs : 0,
+        }
+      : null;
+
+  return {
+    asign,
+    extra,
+    compTotal,
+    loanRepays: [...loanMap.values()],
+    binanceDeferred: Object.keys(binanceDeferred).length > 0 ? binanceDeferred : null,
+    binanceReleased: Object.keys(binanceReleased).length > 0 ? binanceReleased : null,
+    thirdPartySummary,
+    split,
+    hasOwn: ordered.some((i) => !isThirdPartyUnit(i.mv.unit)),
+    hasThirdParty: tpCount > 0,
+  };
+}
