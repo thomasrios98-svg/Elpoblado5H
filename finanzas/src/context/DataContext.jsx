@@ -263,6 +263,9 @@ export function DataProvider({ children }) {
         }
         return ref;
       },
+      updateRepartoMov: async (id, data) => {
+        await updateDoc(doc(db, 'repartoMovs', id), { ...data, updatedAt: serverTimestamp() });
+      },
       deleteRepartoMov: async (id) => {
         await deleteDoc(doc(db, 'repartoMovs', id));
         if (getSheetsConfig().configured) {

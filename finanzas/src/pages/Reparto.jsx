@@ -103,6 +103,7 @@ function Steps({
   thirdPartySummary,
   binanceDeferred,
   binanceReleased,
+  zellePreMovedTotal = 0,
 }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
@@ -173,7 +174,7 @@ function Steps({
             {repayItems.map((r) => `${SEC_LABEL[r.debtor]} → ${SEC_LABEL[r.creditor]} ${formatMoney(r.amount)}`).join(' · ')}.
           </li>
         )}
-        {((asign.bofa6614 || 0) + (asign.bofa4962 || 0)) > 0 && (
+        {((asign.bofa6614 || 0) + (asign.bofa4962 || 0)) > 0 ? (
           <li>
             Transfiere a BofA en un solo Zelle{' '}
             <strong>{formatMoney((asign.bofa6614 || 0) + (asign.bofa4962 || 0))}</strong> y allí repártelo:
@@ -182,7 +183,11 @@ function Steps({
               <Move acc="bofa4962" amount={asign.bofa4962 || 0} why={salWhy} />
             </div>
           </li>
-        )}
+        ) : zellePreMovedTotal > 0 ? (
+          <li>
+            No hace falta transferir a BofA: esos <strong>{formatMoney(zellePreMovedTotal)}</strong> ya salieron directo desde Chase.
+          </li>
+        ) : null}
         {((asign.chase_mant || 0) + (asign.chase_ops || 0)) > 0 && (
           <li>
             Lo demás queda en Chase ({formatMoney((asign.chase_mant || 0) + (asign.chase_ops || 0))}):
@@ -257,8 +262,34 @@ function Steps({
   );
 }
 
+const r2 = (v) => Math.round(v * 100) / 100;
+
+function applyZellePreMoved(asign, zellePreMoved) {
+  if (!asign || !zellePreMoved || !(zellePreMoved.total > 0)) {
+    return { asign, deducted6614: 0, deducted4962: 0, deductedTotal: 0 };
+  }
+  const b6614 = Number(asign.bofa6614 || 0);
+  const b4962 = Number(asign.bofa4962 || 0);
+  const deducted6614 = r2(Math.min(b6614, Number(zellePreMoved.bofa6614 || 0)));
+  const deducted4962 = r2(Math.min(b4962, Number(zellePreMoved.bofa4962 || 0)));
+  const deductedTotal = r2(deducted6614 + deducted4962);
+  if (!(deductedTotal > 0)) {
+    return { asign, deducted6614: 0, deducted4962: 0, deductedTotal: 0 };
+  }
+  return {
+    asign: {
+      ...asign,
+      bofa6614: r2(b6614 - deducted6614),
+      bofa4962: r2(b4962 - deducted4962),
+    },
+    deducted6614,
+    deducted4962,
+    deductedTotal,
+  };
+}
+
 /** Un cobro por repartir. Los de Bs sin tasa Binance la piden aquí, al repartir. */
-function PendingItem({ item, rates, autoSpentBs, onDone }) {
+function PendingItem({ item, rates, autoSpentBs, zellePreMoved, onDone }) {
   const { mv } = item;
   const needsRate = mv.method === 'pago_movil' && !(mv.reparto && typeof mv.reparto.usdtNet === 'number');
   const [bcv, setBcv] = useState(() => (mv.reparto?.bcv ? String(mv.reparto.bcv) : ''));
@@ -305,10 +336,16 @@ function PendingItem({ item, rates, autoSpentBs, onDone }) {
       ? { keepBs: mv.reparto.keepBs || 0, convBs: (mv.reparto.bs || 0) - (mv.reparto.keepBs || 0), usdtNet: mv.reparto.usdtNet }
       : null;
 
+  const zelleAdj =
+    mv.method === 'zelle' && shown ? applyZellePreMoved(shown.asign, zellePreMoved) : null;
+  const displayAsign = zelleAdj ? zelleAdj.asign : shown?.asign;
+  const netBofa = displayAsign ? r2((displayAsign.bofa6614 || 0) + (displayAsign.bofa4962 || 0)) : 0;
+
   async function done() {
     setBusy(true);
     try {
-      await onDone(mv, conv);
+      const appliedIds = zelleAdj?.deductedTotal > 0 ? zellePreMoved?.ids || [] : [];
+      await onDone(mv, conv, appliedIds);
     } finally {
       setBusy(false);
     }
@@ -373,10 +410,17 @@ function PendingItem({ item, rates, autoSpentBs, onDone }) {
               : `No se pierde nada en el cambio; en Binance se reparten ${formatMoney(conv.usdtNet)}.`}
         </div>
       )}
+      {zelleAdj?.deductedTotal > 0 && (
+        <div className="rep-note ok">
+          Ya salieron <strong>{formatMoney(zelleAdj.deductedTotal)}</strong> directo desde Chase antes de repartir
+          {zellePreMoved?.notes?.length ? ` (${zellePreMoved.notes.join('; ')})` : ''}. Te quedan{' '}
+          <strong>{formatMoney(netBofa)}</strong> reales por transferir a BofA.
+        </div>
+      )}
       {shown && (
         <Steps
           method={mv.method}
-          asign={shown.asign}
+          asign={displayAsign}
           extra={shown.extra}
           bs={bsInfo}
           cashOwed={shown.cashOwed}
@@ -385,16 +429,15 @@ function PendingItem({ item, rates, autoSpentBs, onDone }) {
           thirdParty={shown.thirdParty}
           binanceDeferred={shown.binanceDeferred}
           binanceReleased={shown.binanceReleased}
+          zellePreMovedTotal={zelleAdj?.deductedTotal || 0}
         />
       )}
     </div>
   );
 }
 
-const r2 = (v) => Math.round(v * 100) / 100;
-
 /** Varios cobros pendientes del mismo método (incluyendo propios + La Bebada) agrupados en una sola transacción. */
-function PendingGroup({ items, method, rates, autoSpentBs, movements, repartoMovs, onDoneGroup, onSplit }) {
+function PendingGroup({ items, method, rates, autoSpentBs, zellePreMoved, movements, repartoMovs, onDoneGroup, onSplit }) {
   // Orden cronológico para simular y guardar en el mismo orden que `computeReparto`.
   const ordered = useMemo(() => items.slice().reverse(), [items]);
   const ownItems = useMemo(() => ordered.filter((i) => !isThirdPartyUnit(i.mv.unit)), [ordered]);
@@ -452,11 +495,16 @@ function PendingGroup({ items, method, rates, autoSpentBs, movements, repartoMov
 
   const split = shown?.split || null;
   const ownFxLoss = split ? split.ownPerdida : conv?.perdida || 0;
+  const zelleAdj =
+    method === 'zelle' && shown ? applyZellePreMoved(shown.asign, zellePreMoved) : null;
+  const displayAsign = zelleAdj ? zelleAdj.asign : shown?.asign;
+  const netBofa = displayAsign ? r2((displayAsign.bofa6614 || 0) + (displayAsign.bofa4962 || 0)) : 0;
 
   async function done() {
     setBusy(true);
     try {
-      await onDoneGroup(ordered, conv);
+      const appliedIds = zelleAdj?.deductedTotal > 0 ? zellePreMoved?.ids || [] : [];
+      await onDoneGroup(ordered, conv, appliedIds);
     } finally {
       setBusy(false);
     }
@@ -570,10 +618,17 @@ function PendingGroup({ items, method, rates, autoSpentBs, movements, repartoMov
           )}
         </div>
       )}
+      {zelleAdj?.deductedTotal > 0 && (
+        <div className="rep-note ok">
+          Ya salieron <strong>{formatMoney(zelleAdj.deductedTotal)}</strong> directo desde Chase antes de repartir
+          {zellePreMoved?.notes?.length ? ` (${zellePreMoved.notes.join('; ')})` : ''}. Te quedan{' '}
+          <strong>{formatMoney(netBofa)}</strong> reales por transferir a BofA.
+        </div>
+      )}
       {shown && (
         <Steps
           method={method}
-          asign={shown.asign}
+          asign={displayAsign}
           extra={shown.extra}
           bs={bsInfo}
           cashOwed={null}
@@ -583,6 +638,7 @@ function PendingGroup({ items, method, rates, autoSpentBs, movements, repartoMov
           thirdPartySummary={shown.thirdPartySummary}
           binanceDeferred={shown.binanceDeferred}
           binanceReleased={shown.binanceReleased}
+          zellePreMovedTotal={zelleAdj?.deductedTotal || 0}
         />
       )}
     </div>
@@ -598,11 +654,20 @@ export default function Reparto() {
     addMovement,
     updateMovement,
     addRepartoMov,
+    updateRepartoMov,
     deleteRepartoMov,
     loading,
   } = useData();
   const today = todayISO();
-  const [mv, setMv] = useState({ de: 'bofa6614', a: 'bofa4962', monto: '', fecha: todayISO(), nota: '', reponer: false });
+  const [mv, setMv] = useState({
+    de: 'bofa6614',
+    a: 'bofa4962',
+    monto: '',
+    fecha: todayISO(),
+    nota: '',
+    reponer: false,
+    fromPendingZelle: false,
+  });
   const [mvMsg, setMvMsg] = useState('');
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
@@ -680,7 +745,7 @@ export default function Reparto() {
   const salDiffMes = r2(salMes - salGastadoMes);
   const opsShort = weekly - totals.ops;
 
-  async function markDone(m, conv) {
+  async function markDone(m, conv, appliedPreMovedIds = []) {
     if (conv) {
       await updateMovement(m.id, {
         repartido: true,
@@ -711,10 +776,13 @@ export default function Reparto() {
     } else {
       await updateMovement(m.id, { repartido: true });
     }
+    for (const rid of appliedPreMovedIds) {
+      await updateRepartoMov(rid, { pendingZelleApplied: true });
+    }
     setDoneMsg(`Repartido: ${m.description}.`);
   }
 
-  async function markGroupDone(items, conv) {
+  async function markGroupDone(items, conv, appliedPreMovedIds = []) {
     const split = conv ? splitGroupBsConversion(items, conv) : null;
     if (conv && split) {
       const partById = new Map(split.parts.map((p) => [p.id, p]));
@@ -755,6 +823,9 @@ export default function Reparto() {
       for (const i of items) {
         await updateMovement(i.mv.id, { repartido: true });
       }
+    }
+    for (const rid of appliedPreMovedIds) {
+      await updateRepartoMov(rid, { pendingZelleApplied: true });
     }
     setDoneMsg(`Repartidos juntos (${items.length} cobros).`);
   }
@@ -826,22 +897,91 @@ export default function Reparto() {
     return map;
   }, [pendingDisplay, pendingBsExpenses]);
 
+  // Movimientos de fondos Zelle que ya salieron directo desde Chase (antes de bajar a BofA).
+  const zellePreMovedPool = useMemo(() => {
+    const matching = repartoMovs.filter(
+      (r) => r.fromPendingZelle && !r.pendingZelleApplied && (r.de === 'bofa6614' || r.de === 'bofa4962')
+    );
+    let bofa6614 = 0;
+    let bofa4962 = 0;
+    const ids = [];
+    const notes = [];
+    for (const r of matching) {
+      const m = Number(r.monto || 0);
+      if (!(m > 0)) continue;
+      if (r.de === 'bofa6614') bofa6614 = r2(bofa6614 + m);
+      if (r.de === 'bofa4962') bofa4962 = r2(bofa4962 + m);
+      ids.push(r.id);
+      if (r.nota) notes.push(r.nota.split('(')[0].trim());
+    }
+    return { bofa6614, bofa4962, total: r2(bofa6614 + bofa4962), ids, notes };
+  }, [repartoMovs]);
+
+  const zellePreMovedByKey = useMemo(() => {
+    const map = {};
+    let rem6614 = zellePreMovedPool.bofa6614;
+    let rem4962 = zellePreMovedPool.bofa4962;
+    if (!(rem6614 > 0 || rem4962 > 0)) return map;
+    const zelleEntries = pendingDisplay.filter((e) =>
+      e.kind === 'group' ? e.method === 'zelle' : e.item.mv.method === 'zelle'
+    );
+    for (const e of zelleEntries) {
+      if (!(rem6614 > 0 || rem4962 > 0)) break;
+      const items = e.kind === 'group' ? e.items : [e.item];
+      const cap6614 = r2(items.reduce((s, i) => s + Number(i.asign?.bofa6614 || 0), 0));
+      const cap4962 = r2(items.reduce((s, i) => s + Number(i.asign?.bofa4962 || 0), 0));
+      const take6614 = r2(Math.min(rem6614, cap6614));
+      const take4962 = r2(Math.min(rem4962, cap4962));
+      if (take6614 > 0 || take4962 > 0) {
+        map[e.key] = {
+          bofa6614: take6614,
+          bofa4962: take4962,
+          total: r2(take6614 + take4962),
+          ids: zellePreMovedPool.ids,
+          notes: zellePreMovedPool.notes,
+        };
+        rem6614 = r2(rem6614 - take6614);
+        rem4962 = r2(rem4962 - take4962);
+      }
+    }
+    return map;
+  }, [pendingDisplay, zellePreMovedPool]);
+
+  const pendingZelle = useMemo(() => pending.filter((i) => i.mv.method === 'zelle'), [pending]);
+
+  // Monto neto de Zelle todavía sentado en Chase esperando bajarse a BofA 6614 / BofA 4962.
+  const pendingToBofa = useMemo(() => {
+    if (pendingZelle.length === 0) return { bofa6614: 0, bofa4962: 0, total: 0 };
+    const gross6614 = r2(pendingZelle.reduce((s, i) => s + Number(i.asign?.bofa6614 || 0), 0));
+    const gross4962 = r2(pendingZelle.reduce((s, i) => s + Number(i.asign?.bofa4962 || 0), 0));
+    const bofa6614 = Math.max(0, r2(gross6614 - zellePreMovedPool.bofa6614));
+    const bofa4962 = Math.max(0, r2(gross4962 - zellePreMovedPool.bofa4962));
+    return { bofa6614, bofa4962, total: r2(bofa6614 + bofa4962) };
+  }, [pendingZelle, zellePreMovedPool]);
+
   const canReponer = mv.de !== REPARTO_AJUSTE && ACC_SEC[mv.de] && ACC_SEC[mv.a] && ACC_SEC[mv.de] !== ACC_SEC[mv.a];
+  const canFromPendingZelle =
+    pendingZelle.length > 0 && (mv.de === 'bofa6614' || mv.de === 'bofa4962');
 
   async function handleMove(e) {
     e.preventDefault();
     const monto = Number(mv.monto);
     if (!(monto > 0) || mv.de === mv.a) return;
     try {
-      await addRepartoMov({
+      const payload = {
         fecha: mv.fecha,
         de: mv.de,
         a: mv.a,
         monto: Number(monto.toFixed(2)),
         reponer: Boolean(canReponer && mv.reponer),
         nota: mv.nota.trim() || null,
-      });
-      setMv((m) => ({ ...m, monto: '', nota: '', reponer: false }));
+      };
+      if (canFromPendingZelle && mv.fromPendingZelle) {
+        payload.fromPendingZelle = true;
+        payload.pendingZelleApplied = false;
+      }
+      await addRepartoMov(payload);
+      setMv((m) => ({ ...m, monto: '', nota: '', reponer: false, fromPendingZelle: false }));
       setMvMsg('Anotado.');
     } catch (err) {
       setMvMsg('No se pudo anotar: ' + err.message);
@@ -917,6 +1057,7 @@ export default function Reparto() {
                   method={entry.method}
                   rates={rates}
                   autoSpentBs={entry.method === 'pago_movil' ? autoSpentByKey[entry.key] || null : null}
+                  zellePreMoved={entry.method === 'zelle' ? zellePreMovedByKey[entry.key] || null : null}
                   movements={movements}
                   repartoMovs={repartoMovs}
                   onDoneGroup={markGroupDone}
@@ -928,6 +1069,7 @@ export default function Reparto() {
                   item={entry.item}
                   rates={rates}
                   autoSpentBs={entry.item.mv.method === 'pago_movil' ? autoSpentByKey[entry.key] || null : null}
+                  zellePreMoved={entry.item.mv.method === 'zelle' ? zellePreMovedByKey[entry.key] || null : null}
                   onDone={markDone}
                 />
               )
@@ -961,9 +1103,29 @@ export default function Reparto() {
                   </div>
                 )}
                 {REPARTO_ACCOUNTS.filter((a) => a.sec === s.id).map((a) => (
-                  <div key={a.id} className="rep-acc">
-                    <span>{a.label}</span>
-                    <span>{formatMoney(displayBalances[a.id])}</span>
+                  <div key={a.id}>
+                    <div className="rep-acc">
+                      <span>{a.label}</span>
+                      <span>{formatMoney(displayBalances[a.id])}</span>
+                    </div>
+                    {a.id === 'bofa6614' && pendingToBofa.bofa6614 > 0 && (
+                      <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                        <span>↳ Hoy en BofA 6614</span>
+                        <span>
+                          {formatMoney(r2((displayBalances.bofa6614 || 0) - pendingToBofa.bofa6614))} (+{' '}
+                          {formatMoney(pendingToBofa.bofa6614)} en Chase)
+                        </span>
+                      </div>
+                    )}
+                    {a.id === 'bofa4962' && pendingToBofa.bofa4962 > 0 && (
+                      <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                        <span>↳ Hoy en BofA 4962</span>
+                        <span>
+                          {formatMoney(r2((displayBalances.bofa4962 || 0) - pendingToBofa.bofa4962))} (+{' '}
+                          {formatMoney(pendingToBofa.bofa4962)} en Chase)
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))}
                 {s.id === 'pre' && (
@@ -988,6 +1150,16 @@ export default function Reparto() {
                         {salDiffMes >= 0 ? '+' : '-'}{formatMoney(Math.abs(salDiffMes))}
                       </span>
                     </div>
+                  </div>
+                )}
+                {s.id === 'ops' && pendingToBofa.total > 0 && (
+                  <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                    <span>↳ Hoy en Chase (total)</span>
+                    <span>
+                      {formatMoney(r2((displayBalances.chase_ops || 0) + (displayBalances.chase_mant || 0) + pendingToBofa.total))} (
+                      {formatMoney(r2((displayBalances.chase_ops || 0) + (displayBalances.chase_mant || 0)))} base +{' '}
+                      {formatMoney(pendingToBofa.total)} a BofA)
+                    </span>
                   </div>
                 )}
                 {s.id === 'ops' && weekly > 0 && (
@@ -1116,6 +1288,16 @@ export default function Reparto() {
                 Reponer automáticamente en próximos cobros ({SEC_LABEL[ACC_SEC[mv.a]]} le devolverá esto a{' '}
                 {SEC_LABEL[ACC_SEC[mv.de]]})
               </span>
+            </label>
+          )}
+          {canFromPendingZelle && (
+            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={mv.fromPendingZelle}
+                onChange={(e) => setMv({ ...mv, fromPendingZelle: e.target.checked })}
+              />
+              <span>Salió directo desde Chase (descontar del Zelle pendiente por bajar a BofA)</span>
             </label>
           )}
         </div>
