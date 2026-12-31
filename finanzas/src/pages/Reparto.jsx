@@ -106,17 +106,24 @@ function Steps({
 }) {
   const salWhy = 'Salario' + (extra ? ' (ya llegaste al techo del mes)' : '');
   const repayItems = Array.isArray(loanRepays) && loanRepays.length > 0 ? loanRepays : null;
-  if (thirdParty) {
-    const preAcc = method === 'efectivo' ? 'efectivo' : method === 'pago_movil' || method === 'binance' ? 'usdt' : 'bofa6614';
+  const effectiveTpSummary =
+    thirdPartySummary ||
+    (thirdParty && method !== 'efectivo'
+      ? {
+          ...thirdParty,
+          usdtNet: r2((thirdParty.commission || 0) + (thirdParty.ownerShare || 0)),
+        }
+      : null);
+  if (thirdParty && method === 'efectivo') {
     return (
       <ol className="rep-steps">
         <li>
           Tu comisión ({thirdParty.commissionPct}%) directo a Préstamo:
           <div className="rep-moves">
             <Move
-              acc={preAcc}
+              acc="efectivo"
               amount={thirdParty.commission}
-              why={method === 'efectivo' ? 'Se compensa a Préstamo en tu próximo cobro digital' : 'Comisión La Bebada → Préstamo'}
+              why="Se compensa a Préstamo en tu próximo cobro digital"
               loan
             />
           </div>
@@ -185,7 +192,7 @@ function Steps({
             </div>
           </li>
         )}
-        <ThirdPartyBreakdownItem summary={thirdPartySummary} method={method} />
+        <ThirdPartyBreakdownItem summary={effectiveTpSummary} method={method} />
       </ol>
     );
   }
@@ -245,7 +252,7 @@ function Steps({
           </div>
         </li>
       )}
-      <ThirdPartyBreakdownItem summary={thirdPartySummary} method={method} />
+      <ThirdPartyBreakdownItem summary={effectiveTpSummary} method={method} />
     </ol>
   );
 }
