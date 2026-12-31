@@ -645,27 +645,27 @@ function App(){
   },[maxBoatPax,boatPax]);
 
   const allDates=[...new Set([...(bf.dates.kichi||[]),...(bf.dates.bebada||[]),...(bf.dates.yamaha||[])])];
-  const NO_EXTRAS_BOATS=["bebada"];
-  const extraEligibleBoats=bf.boats.filter(bid=>!NO_EXTRAS_BOATS.includes(bid));
-  const extraEligibleDates=[...new Set(extraEligibleBoats.flatMap(bid=>bf.dates[bid]||[]))];
-  const extraEligibleBoatDays=extraEligibleBoats.reduce((s,bid)=>s+(bf.dates[bid]||[]).length,0);
-  const hasBebadaOnly=bf.boats.length>0&&extraEligibleBoats.length===0;
-  const hasMixedBebada=bf.boats.includes("bebada")&&extraEligibleBoats.length>0;
-  const extraBoatNames=extraEligibleBoats.map(id=>BOATS[id].name).join(" y ");
+  const NO_CAVA_BOATS=["bebada"];
+  const cavaEligibleBoats=bf.boats.filter(bid=>!NO_CAVA_BOATS.includes(bid));
+  const cavaEligibleDates=[...new Set(cavaEligibleBoats.flatMap(bid=>bf.dates[bid]||[]))];
+  const cavaEligibleBoatDays=cavaEligibleBoats.reduce((s,bid)=>s+(bf.dates[bid]||[]).length,0);
+  const hasBebadaOnly=bf.boats.length>0&&cavaEligibleBoats.length===0;
+  const hasMixedBebada=bf.boats.includes("bebada")&&cavaEligibleBoats.length>0;
+  const cavaBoatNames=cavaEligibleBoats.map(id=>BOATS[id].name).join(" y ");
   const wifiBlkDates=[...new Set([...NO_WIFI,...(gcBooked.wifi||[])])];
-  const wifiAvailDates=extraEligibleDates.filter(d=>!wifiBlkDates.includes(d));
+  const wifiAvailDates=allDates.filter(d=>!wifiBlkDates.includes(d));
   const wifiPartial=wifiAvailDates.length>0&&wifiAvailDates.length<allDates.length;
-  const wifiUnavail=hasBebadaOnly||(extraEligibleDates.length>0&&wifiAvailDates.length===0);
+  const wifiUnavail=allDates.length>0&&wifiAvailDates.length===0;
   const cavaUnavail=hasBebadaOnly;
   const wifiRates=wifiAvailDates.map(d=>wifiPrice(d));
-  const wifiQty=wifiAvailDates.length||extraEligibleDates.length;
-  const wifiTotal=wifiAvailDates.length>0?wifiRates.reduce((s,p)=>s+p,0):(extraEligibleDates.length>0?extraEligibleDates.reduce((s,d)=>s+wifiPrice(d),0):25);
+  const wifiQty=wifiAvailDates.length||allDates.length;
+  const wifiTotal=wifiAvailDates.length>0?wifiRates.reduce((s,p)=>s+p,0):(allDates.length>0?allDates.reduce((s,d)=>s+wifiPrice(d),0):25);
   const wifiMixedRates=wifiRates.length>1&&new Set(wifiRates).size>1;
-  const maxWifi=wifiRates.length>0?Math.max(...wifiRates):extraEligibleDates.length>0?Math.max(...extraEligibleDates.map(d=>wifiPrice(d))):25;
-  const cavaTotal=10*extraEligibleBoatDays;
+  const maxWifi=wifiRates.length>0?Math.max(...wifiRates):allDates.length>0?Math.max(...allDates.map(d=>wifiPrice(d))):25;
+  const cavaTotal=10*cavaEligibleBoatDays;
   const dynExtras=[
-    {id:"wifi",label:"WiFi Starlink",price:maxWifi,total:wifiTotal,mixedRates:wifiMixedRates,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}${hasMixedBebada?` (${extraBoatNames})`:""}`:(hasMixedBebada?`Solo ${extraBoatNames}`:null)},
-    {id:"cava",label:"Cava con Hielo",price:10,total:cavaTotal,mixedRates:false,icon:"🧊",qty:extraEligibleBoatDays,note:hasMixedBebada?`Solo ${extraBoatNames}`:null}
+    {id:"wifi",label:"WiFi Starlink",price:maxWifi,total:wifiTotal,mixedRates:wifiMixedRates,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}`:null},
+    {id:"cava",label:"Cava con Hielo",price:10,total:cavaTotal,mixedRates:false,icon:"🧊",qty:cavaEligibleBoatDays,note:hasMixedBebada?`Solo ${cavaBoatNames}`:null}
   ];
   const activeExtras=bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)&&!(id==="cava"&&cavaUnavail));
   const boatTotal=bf.boats.reduce((s,bid)=>{const b=BOATS[bid];return s+(bf.dates[bid]||[]).reduce((ss,ds)=>{const pr=b.price(ds,bf.pax[bid]);return ss+(pr?pr.p:0);},0);},0);
@@ -1656,12 +1656,12 @@ function App(){
                   {((boatStep===4&&mode==="boat")||(boatStep===2&&mode==="both"))&&(
                     <div>
                       <div className="ftitle bb">Servicios adicionales</div>
-                      <div className="fsub">{hasBebadaOnly?"Por ahora La Bebada no cuenta con WiFi Starlink ni cava con hielo.":hasMixedBebada?`Opcionales disponibles para ${extraBoatNames} (La Bebada por ahora no incluye Starlink ni cava).`:"Opcionales para las lanchas."}</div>
+                      <div className="fsub">{hasBebadaOnly?"WiFi Starlink disponible. Por ahora La Bebada no cuenta con cava con hielo.":hasMixedBebada?`WiFi Starlink disponible para todas las lanchas; cava con hielo solo para ${cavaBoatNames}.`:"Opcionales para las lanchas."}</div>
                       <div className="ext-row" style={{marginTop:12}}>
                         {dynExtras.map(e=>{const unavail=(e.id==="wifi"&&wifiUnavail)||(e.id==="cava"&&cavaUnavail),on=!unavail&&bf.extras.includes(e.id);return(
                           <div key={e.id} className={`ext-item${on?" on":""}${unavail?" dis":""}`} style={{cursor:unavail?"not-allowed":"pointer",position:"relative"}} onClick={()=>!unavail&&togExt(e.id)}>
                             {unavail&&<div style={{position:"absolute",top:5,right:7,fontSize:9,color:"#ef4444",fontWeight:700}}>NO DISPONIBLE</div>}
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{hasBebadaOnly?"No disponible en La Bebada":unavail?"No disponible en esta fecha":e.mixedRates?`$${e.total} (${e.qty} días · tarifas según fecha)`:`$${e.price}×${e.qty} ${e.id==="cava"&&extraEligibleBoatDays>extraEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{unavail?(e.id==="cava"?"No disponible en La Bebada":"No disponible en esta fecha"):e.mixedRates?`$${e.total} (${e.qty} días · tarifas según fecha)`:`$${e.price}×${e.qty} ${e.id==="cava"&&cavaEligibleBoatDays>cavaEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
                             <div style={{width:20,height:20,borderRadius:"50%",border:`2px solid ${on?"#0ea5e9":"#e2e8f0"}`,background:on?"#0ea5e9":"transparent",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#fff",flexShrink:0}}>{on&&"✓"}</div>
                           </div>
                         );})}
