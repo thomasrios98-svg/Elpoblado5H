@@ -313,11 +313,42 @@ export function allocate({
     for (const r of reimb) {
       if (r.sec in reimbSec) reimbSec[r.sec] = r2(reimbSec[r.sec] + r.amount);
     }
+
+    // Si en Pago Móvil parte o todo se quedó/gastó en Bs (`keepUsd > 0`), ese monto permanece
+    // en `banesco` (Operación) en vez de asignarse a Binance, y lo que correspondía a Préstamo/Mant/Salario
+    // se compensa automáticamente en los próximos cobros digitales (igual que el efectivo).
+    let remComm = commission;
+    let keepToBanesco = 0;
+    let cashOwed = null;
+    if (world === 'bs' && keepUsd > 0) {
+      const yoursTotal = r2(commission + reimbTotal);
+      let remKeep = r2(Math.min(Math.max(0, keepUsd), yoursTotal));
+      keepToBanesco = remKeep;
+      const owed = { pre: 0, mant: 0, sal: 0 };
+      for (const sec of ['ops', 'mant', 'sal', 'pre']) {
+        if (!(remKeep > 0)) break;
+        const take = r2(Math.min(remKeep, reimbSec[sec] || 0));
+        if (take > 0) {
+          reimbSec[sec] = r2(reimbSec[sec] - take);
+          remKeep = r2(remKeep - take);
+          if (sec in owed) owed[sec] = r2(owed[sec] + take);
+        }
+      }
+      if (remKeep > 0 && remComm > 0) {
+        const take = r2(Math.min(remKeep, remComm));
+        remComm = r2(remComm - take);
+        remKeep = r2(remKeep - take);
+        owed.pre = r2(owed.pre + take);
+      }
+      if (owed.pre > 0 || owed.mant > 0 || owed.sal > 0) cashOwed = owed;
+    }
+
     // Desde el 15/12/2026: si la sección reembolsada por Diego (ej. Mantenimiento) le debe
     // a otro pote (ej. Préstamo), ese reembolso repone automáticamente el préstamo interno.
     const loanRepays = !date || date >= '2026-12-15' ? applyLoanRepayments(reimbSec, pendingLoans) : [];
     const asign = {};
-    if (commission > 0) asign[preAcc] = commission;
+    if (keepToBanesco > 0) asign.banesco = keepToBanesco;
+    if (remComm > 0) asign[preAcc] = remComm;
     for (const [sec, amt] of Object.entries(reimbSec)) {
       if (!(amt > 0)) continue;
       const targetAcc = accMap[sec];
@@ -329,7 +360,7 @@ export function allocate({
       extra: 0,
       salEarned: 0,
       world,
-      cashOwed: null,
+      cashOwed,
       comp: null,
       compTotal: 0,
       loanRepays,
