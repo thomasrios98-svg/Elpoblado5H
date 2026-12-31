@@ -84,7 +84,7 @@ function aptTotal(ci,co){
 
 // ── BOATS ────────────────────────────────────────────────────────────────────
 // Fechas especiales de lanchas: [inicio, fin, {kichi, bebada, lukisea, yamaha, wifi, l}]
-const BOAT_SPECIAL=[["2026-12-24","2026-12-31",{kichi:250,bebada:250,lukisea:250,yamaha:350,wifi:25,l:"Navidad"}],["2027-01-01","2027-01-05",{bebada:350,l:"Temp. Alta"}],["2027-01-11","2027-01-14",{kichi:220,bebada:220,lukisea:220,yamaha:350,wifi:25,l:"Enero"}]];
+const BOAT_SPECIAL=[["2026-12-24","2026-12-31",{kichi:250,bebada:250,lukisea:250,yamaha:350,wifi:25,l:"Navidad"}],["2027-01-01","2027-01-01",{kichi:200,lukisea:200,bebada:350,l:"Oferta 1 Ene"}],["2027-01-02","2027-01-05",{bebada:350,l:"Temp. Alta"}],["2027-01-11","2027-01-14",{kichi:220,bebada:220,lukisea:220,yamaha:350,wifi:25,l:"Enero"}]];
 const boatSpecial=(d)=>d&&BOAT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
 const BOATS={
   kichi:{id:"kichi",name:"KICHI",subtitle:"Lancha Clásica",capacity:7,img:IK,
