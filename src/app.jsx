@@ -6,6 +6,7 @@ const sm=u=>u.replace(/\.webp$/,"-sm.webp"); // 480px thumbnail of each photo
 const BOAT_PHOTOS={
   kichi:["/img/kichi.webp","/img/kichi-2.webp","/img/kichi-3.webp"],
   bebada:["/img/bebada.webp","/img/bebada-2.webp","/img/bebada-3.webp","/img/bebada-4.webp","/img/bebada-5.webp","/img/bebada-6.webp"],
+  lukisea:["/img/kichi.webp"],
   yamaha:["/img/yamaha.webp","/img/yamaha-1.webp","/img/yamaha-2.webp","/img/yamaha-3.webp","/img/yamaha-4.webp"],
 };
 const AP1="/img/apartamento-01.webp";
@@ -82,8 +83,8 @@ function aptTotal(ci,co){
 }
 
 // ── BOATS ────────────────────────────────────────────────────────────────────
-// Fechas especiales de lanchas: [inicio, fin, {kichi, bebada, yamaha, wifi, l}]
-const BOAT_SPECIAL=[["2026-12-24","2026-12-31",{kichi:250,bebada:250,yamaha:350,wifi:25,l:"Navidad"}],["2027-01-01","2027-01-05",{bebada:350,l:"Temp. Alta"}],["2027-01-11","2027-01-14",{kichi:220,bebada:220,yamaha:350,wifi:25,l:"Enero"}]];
+// Fechas especiales de lanchas: [inicio, fin, {kichi, bebada, lukisea, yamaha, wifi, l}]
+const BOAT_SPECIAL=[["2026-12-24","2026-12-31",{kichi:250,bebada:250,lukisea:250,yamaha:350,wifi:25,l:"Navidad"}],["2027-01-01","2027-01-05",{bebada:350,l:"Temp. Alta"}],["2027-01-11","2027-01-14",{kichi:220,bebada:220,lukisea:220,yamaha:350,wifi:25,l:"Enero"}]];
 const boatSpecial=(d)=>d&&BOAT_SPECIAL.find(([a,b])=>d>=a&&d<=b);
 const BOATS={
   kichi:{id:"kichi",name:"KICHI",subtitle:"Lancha Clásica",capacity:7,img:IK,
@@ -92,6 +93,9 @@ const BOATS={
   bebada:{id:"bebada",name:"LA BEBADA",subtitle:"Lancha Deportiva",capacity:7,img:IB,
     features:["7 pasajeros","Marino","Salvavidas","Toldo","Equipo de sonido"],
     price:(d,pax)=>{if(!d)return null;const sp=boatSpecial(d);if(sp&&sp[2].bebada!=null)return{p:sp[2].bebada,l:sp[2].l};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
+  lukisea:{id:"lukisea",name:"LUKI SEA",subtitle:"Lancha Clásica",capacity:7,img:IK,refPhoto:true,note:"Sin música por ahora",
+    features:["7 pasajeros","Marino","Salvavidas","Toldo","Sin sonido por ahora"],
+    price:(d,pax)=>{if(!d)return null;const sp=boatSpecial(d);if(sp&&sp[2].lukisea!=null)return{p:sp[2].lukisea,l:sp[2].l};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
   yamaha:{id:"yamaha",name:"YAMAHA SX230",subtitle:"High Output · Twin Engine",capacity:9,img:IY,
     features:["9 pasajeros","Marino","Salvavidas","Toldo","2 sillas","Mesa de comer","Equipo de sonido"],
     price:(d,pax)=>{if(!d)return null;const ex=(pax||2)>=9?30:0;const sp=boatSpecial(d);if(sp&&sp[2].yamaha!=null)return{p:sp[2].yamaha+ex,l:sp[2].l,ex};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:500+ex,l:"Temp. Alta",ex};if(s==="mid"){if(d.slice(0,7)==="2026-07")return{p:(w?300:260)+ex,l:"Temp. Media",ex};return{p:(w?320:280)+ex,l:"Temp. Media",ex};}return{p:(w?300:260)+ex,l:w?"Vie–Dom":"Lun–Jue",ex};}}
@@ -99,6 +103,7 @@ const BOATS={
 const BOOKED={
   kichi:["2026-06-07","2026-06-13"],
   bebada:[],
+  lukisea:["2026-12-31"],
   yamaha:["2026-06-01","2026-06-05","2026-06-06","2026-06-13","2026-06-14","2026-06-23","2026-06-27","2026-07-13","2026-07-18"],
   apt:[],
 };
@@ -127,6 +132,17 @@ const PROMOS = {
     name: "Promo La Bebada",
     desc: "2 noches en el apartamento + 1 salida en La Bebada",
     boat: "bebada",
+    nights: 2,
+    pricePerPax: 60,
+    totalFixed: 420,
+    maxPax: 7,
+    icon: "🏠+🚤",
+  },
+  lukisea: {
+    id: "lukisea",
+    name: "Promo Luki Sea",
+    desc: "2 noches en el apartamento + 1 salida en Luki Sea",
+    boat: "lukisea",
     nights: 2,
     pricePerPax: 60,
     totalFixed: 420,
@@ -322,6 +338,7 @@ function BoatViewer({boatId,start,onClose}){
       style={{position:"fixed",inset:0,background:"rgba(0,0,0,.94)",zIndex:9999,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
       <button onClick={(e)=>{e.stopPropagation();onClose();}} style={{position:"absolute",top:12,right:12,background:"rgba(255,255,255,.15)",border:"none",color:"#fff",padding:"6px 16px",borderRadius:50,cursor:"pointer",fontSize:13,zIndex:10}}>✕ Cerrar</button>
       <div style={{position:"absolute",top:16,left:16,color:"#fff",fontWeight:700,fontSize:14,letterSpacing:1}}>{BOATS[boatId].name}</div>
+      {BOATS[boatId]?.refPhoto&&<div onClick={e=>e.stopPropagation()} style={{background:"rgba(245,158,11,.92)",color:"#fff",fontSize:12,fontWeight:700,padding:"6px 14px",borderRadius:50,marginBottom:10,textAlign:"center",maxWidth:"90vw"}}>📷 Foto referencial (similar a Kichi) · Fotos reales próximamente</div>}
       {photos.length>1&&<button onClick={(e)=>{e.stopPropagation();go(-1);}} style={{...btn,left:12}}>‹</button>}
       <img src={photos[cur]} alt={BOATS[boatId].name+" – foto "+(cur+1)} style={{maxWidth:"94vw",maxHeight:"78vh",objectFit:"contain",borderRadius:8}} onClick={e=>e.stopPropagation()}/>
       {photos.length>1&&<button onClick={(e)=>{e.stopPropagation();go(1);}} style={{...btn,right:12}}>›</button>}
@@ -335,7 +352,7 @@ function BoatViewer({boatId,start,onClose}){
 
 // ── MAIN APP ─────────────────────────────────────────────────────────────────
 const AF0={checkin:"",checkout:"",nombre:"",telefono:"",cedula:"",notas:""};
-const BF0={boats:[],pax:{kichi:2,bebada:2,yamaha:2},dates:{kichi:[],bebada:[],yamaha:[]},cayos:[],extras:[]};
+const BF0={boats:[],pax:{kichi:2,bebada:2,lukisea:2,yamaha:2},dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]},cayos:[],extras:[]};
 
 
 function FAQSection(){
@@ -344,7 +361,7 @@ function FAQSection(){
     ["¿Dónde está ubicado El Poblado 5H?","El apartamento está en el conjunto residencial El Poblado (El Retiro), en Tucacas, Estado Falcón, Venezuela, a 10-15 minutos del muelle de acceso al Parque Nacional Morrocoy. Es el punto de partida ideal para explorar los cayos."],
     ["¿Cuántas personas puede alojar el apartamento?","El apartamento tiene capacidad para hasta 7 personas. Cuenta con 3 aires acondicionados de consola, WiFi, planta eléctrica, agua caliente, piscina y balcón con parrillera."],
     ["¿Cómo reservo el apartamento o la lancha?","Puedes verificar disponibilidad y hacer tu reserva directamente en elpoblado5h.com. El sistema muestra fechas disponibles en tiempo real. La reserva se confirma por WhatsApp con un depósito del 30%."],
-    ["¿Qué lanchas tienen disponibles para Morrocoy?","Ofrecemos tres opciones:\n\nLancha Kichi — capacidad para 7 personas.\nLa Bebada — capacidad para 7 personas.\nYamaha SX230 — capacidad para 9 personas.\n\nLas tarifas varían según la temporada y el día de la semana."],
+    ["¿Qué lanchas tienen disponibles para Morrocoy?","Ofrecemos cuatro opciones:\n\nLancha Kichi — capacidad para 7 personas.\nLa Bebada — capacidad para 7 personas.\nLuki Sea — capacidad para 7 personas.\nYamaha SX230 — capacidad para 9 personas.\n\nLas tarifas varían según la temporada y el día de la semana."],
     ["¿A qué cayos de Morrocoy puedo ir en lancha?","Desde Tucacas puedes visitar los principales cayos del Parque Nacional Morrocoy: Cayo Sombrero, Cayo Pescadores, Cayo Alemán, Los Juanes, Playa Sur, Tucupido, Boca Seca y más. Puedes visitar hasta 4 cayos en un día."],
     ["¿Cuántas noches mínimo puedo reservar el apartamento?","El mínimo general es 2 noches y del 1 al 10 de enero es de 3 noches. Carnaval (viernes 5 al martes 9 de febrero) y Semana Santa (miércoles 24 al domingo 28 de marzo) se reservan en bloque completo de 4 noches."],
     ["¿Cuál es la política de cancelación?","No se realizan devoluciones del depósito. Si avisas con más de 48 horas de anticipación, puedes reprogramar tu estadía con una penalización de $30. Si avisas con menos de 48 horas, pierdes la reserva."]
@@ -375,12 +392,12 @@ function App(){
   const[boatGal,setBoatGal]=useState(null);
   const[pendingDates,setPendingDates]=useState([]);
   const[dateBoatMap,setDateBoatMap]=useState({});
-  const[selectedPromo,setSelectedPromo]=useState(null); // null | "kichi" | "bebada" | "yamaha"
+  const[selectedPromo,setSelectedPromo]=useState(null); // null | "kichi" | "bebada" | "lukisea" | "yamaha"
   const[extraAptNights,setExtraAptNights]=useState(0);
-  const[extraBoatDates,setExtraBoatDates]=useState({kichi:[],bebada:[],yamaha:[]});
+  const[extraBoatDates,setExtraBoatDates]=useState({kichi:[],bebada:[],lukisea:[],yamaha:[]});
   const[aptStep,setAptStep]=useState(0);
   // Boat form
-  const[bf,setBf]=useState({...BF0,pax:{kichi:2,bebada:2,yamaha:2},dates:{kichi:[],bebada:[],yamaha:[]}});
+  const[bf,setBf]=useState({...BF0,pax:{kichi:2,bebada:2,lukisea:2,yamaha:2},dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]}});
   const[boatStep,setBoatStep]=useState(0);
   // Shared
   const[nombre,setNombre]=useState("");
@@ -391,7 +408,7 @@ function App(){
   const[lastDep,setLastDep]=useState(0);
   // Bloqueo temporal de Kichi como respaldo mientras entregan Luki Sea (18–21 dic 2026)
   const KICHI_TEMP_HOLD=["2026-12-18","2026-12-19","2026-12-20","2026-12-21"];
-  const[gcBooked,setGcBooked]=useState({kichi:[...KICHI_TEMP_HOLD],bebada:[],yamaha:[],apt:[],wifi:[]});
+  const[gcBooked,setGcBooked]=useState({kichi:[...KICHI_TEMP_HOLD],bebada:[],lukisea:[],yamaha:[],apt:[],wifi:[]});
   useEffect(()=>{
     const fetchGCal=async()=>{
       try{
@@ -403,6 +420,7 @@ function App(){
             const nb={
               kichi:[...new Set([...KICHI_TEMP_HOLD,...(b.kichi||[])])],
               bebada:[...new Set(b.bebada||[])],
+              lukisea:[...new Set(b.lukisea||[])],
               yamaha:[...new Set(b.yamaha||[])],
               apt:[...new Set(b.apt||[])],
               wifi:[...new Set(b.wifi||[])],
@@ -421,14 +439,14 @@ function App(){
         const res=await fetch(url);
         if(!res.ok){console.warn("[GCal] Error HTTP:",res.status);return;}
         const data=await res.json();
-        const nb={kichi:[...KICHI_TEMP_HOLD],bebada:[],yamaha:[],apt:[],wifi:[]};
+        const nb={kichi:[...KICHI_TEMP_HOLD],bebada:[],lukisea:[],yamaha:[],apt:[],wifi:[]};
         (data.items||[]).forEach(ev=>{
           const title=(ev.summary||"").toLowerCase();
           const startD=(ev.start?.date||ev.start?.dateTime||"").slice(0,10);
           if(!startD)return;
           if(/aceite|mantenim|cambio|recordatorio/.test(title))return;
           const hasWifi=(/starlink/.test(title)||(/wi[\s-]?fi/.test(title)&&!title.includes("apto 5h")))&&!/sin\s+(starlink|wi[\s-]?fi)|no\s+starlink/.test(title);
-          if(title.includes("kichi")||title.includes("bebada")||title.includes("yamaha")||hasWifi){
+          if(title.includes("kichi")||title.includes("bebada")||/luki\s*sea/.test(title)||title.includes("yamaha")||hasWifi){
             const rawEnd=ev.end?.date||(ev.end?.dateTime||"").slice(0,10);
             if(!rawEnd)return;
             const endDate=new Date(rawEnd+"T12:00:00");
@@ -438,6 +456,7 @@ function App(){
               const ds=cur.toISOString().slice(0,10);
               if(title.includes("kichi"))nb.kichi.push(ds);
               if(title.includes("bebada"))nb.bebada.push(ds);
+              if(/luki\s*sea/.test(title))nb.lukisea.push(ds);
               if(title.includes("yamaha"))nb.yamaha.push(ds);
               if(hasWifi)nb.wifi.push(ds);
               cur.setDate(cur.getDate()+1);
@@ -478,8 +497,8 @@ function App(){
     setAptAutoNote("");
     setAptPax(2);
     setExtraAptNights(0);
-    setExtraBoatDates({kichi:[],bebada:[],yamaha:[]});
-    setBf({...BF0,pax:{kichi:2,bebada:2,yamaha:2},dates:{kichi:[],bebada:[],yamaha:[]}});
+    setExtraBoatDates({kichi:[],bebada:[],lukisea:[],yamaha:[]});
+    setBf({...BF0,pax:{kichi:2,bebada:2,lukisea:2,yamaha:2},dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]}});
     setAptStep(0);
     setBoatStep(0);
     setBoatPax(2);
@@ -488,7 +507,7 @@ function App(){
   };
   const goBook=(m)=>{track("booking_started",{booking_type:m});resetBookingState(null);setMode(m);setPage("book");setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
   const startPromo=(promoId)=>{track("booking_started",{booking_type:"both",promo_id:promoId});resetBookingState(promoId);setMode("both");setPage("book");setTimeout(()=>ref.current?.scrollIntoView({behavior:"smooth"}),80);};
-  // Service pages & direct links: /#reservar-apartamento, /#reservar-lancha, /#reservar-combo, /#promo-kichi, /#promo-bebada, /#promo-yamaha, /#promos
+  // Service pages & direct links: /#reservar-apartamento, /#reservar-lancha, /#reservar-combo, /#promo-kichi, /#promo-bebada, /#promo-lukisea, /#promo-yamaha, /#promos
   useEffect(()=>{
     const openFromHash=()=>{
       const h=(location.hash||"").toLowerCase();
@@ -497,7 +516,7 @@ function App(){
         if(document.readyState==="complete")go();else window.addEventListener("load",go,{once:true});
         return;
       }
-      const promoId={"#promo-kichi":"kichi","#promo-bebada":"bebada","#promo-yamaha":"yamaha"}[h];
+      const promoId={"#promo-kichi":"kichi","#promo-bebada":"bebada","#promo-lukisea":"lukisea","#promo-yamaha":"yamaha"}[h];
       if(promoId){
         startPromo(promoId);
         const go=()=>setTimeout(()=>ref.current?.scrollIntoView(),100);
@@ -583,17 +602,18 @@ function App(){
   const togCayo=(c)=>setBf(f=>{if(f.cayos.includes(c))return{...f,cayos:f.cayos.filter(x=>x!==c)};if(f.cayos.length>=4)return f;return{...f,cayos:[...f.cayos,c]};});
   const togExt=(id)=>setBf(f=>({...f,extras:f.extras.includes(id)?f.extras.filter(x=>x!==id):[...f.extras,id]}));
   const setPax=(bid,v)=>setBf(f=>({...f,pax:{...f.pax,[bid]:v}}));
-  const BOAT_IDS=["kichi","bebada","yamaha"];
-  const TOTAL_FLEET_CAP=BOAT_IDS.reduce((s,id)=>s+BOATS[id].capacity,0); // 7 + 7 + 9 = 23
+  const BOAT_IDS=["kichi","bebada","lukisea","yamaha"];
+  const TOTAL_FLEET_CAP=BOAT_IDS.reduce((s,id)=>s+BOATS[id].capacity,0); // 7 + 7 + 7 + 9 = 30
   const blkByBoat={
     kichi:[...(BOOKED.kichi||[]),...(gcBooked.kichi||[])],
     bebada:[...(BOOKED.bebada||[]),...(gcBooked.bebada||[])],
+    lukisea:[...(BOOKED.lukisea||[]),...(gcBooked.lukisea||[])],
     yamaha:[...(BOOKED.yamaha||[]),...(gcBooked.yamaha||[])],
   };
   const availBoatsFor=(ds)=>BOAT_IDS.filter(id=>!blkByBoat[id].includes(ds));
   const fmtBoatList=(ids)=>{const n=ids.map(id=>BOATS[id].name);return n.length<=1?(n[0]||""):n.length===2?`${n[0]} y ${n[1]}`:`${n.slice(0,-1).join(", ")} y ${n[n.length-1]}`;};
   const maxCapForDate=(ds)=>availBoatsFor(ds).reduce((s,id)=>s+BOATS[id].capacity,0);
-  const allBlkDates=[...new Set([...blkByBoat.kichi,...blkByBoat.bebada,...blkByBoat.yamaha])];
+  const allBlkDates=[...new Set([...blkByBoat.kichi,...blkByBoat.bebada,...blkByBoat.lukisea,...blkByBoat.yamaha])];
   const allBoatsBlocked=allBlkDates.filter(d=>availBoatsFor(d).length===0);
   const commonBoats=pendingDates.length>0?BOAT_IDS.filter(id=>pendingDates.every(ds=>!blkByBoat[id].includes(ds))):BOAT_IDS;
   const maxBoatPax=pendingDates.length>0?Math.max(1,Math.min(...pendingDates.map(maxCapForDate))):TOTAL_FLEET_CAP;
@@ -617,23 +637,22 @@ function App(){
   const singleFitsFor=(ds,pax)=>availBoatsFor(ds).filter(id=>BOATS[id].capacity>=pax);
   const availCombosFor=(ds,pax)=>{
     const free=availBoatsFor(ds);
-    const singles=free.filter(id=>BOATS[id].capacity>=pax).map(id=>[id]);
-    if(singles.length>0)return singles;
-    const pairs=[];
-    for(let i=0;i<free.length;i++){
-      for(let j=i+1;j<free.length;j++){
-        if(BOATS[free[i]].capacity+BOATS[free[j]].capacity>=pax)pairs.push([free[i],free[j]]);
-      }
+    const pick=(arr,k,start=0,cur=[],out=[])=>{
+      if(cur.length===k){if(cur.reduce((s,id)=>s+BOATS[id].capacity,0)>=pax)out.push([...cur]);return out;}
+      for(let i=start;i<arr.length;i++){cur.push(arr[i]);pick(arr,k,i+1,cur,out);cur.pop();}
+      return out;
+    };
+    for(let k=1;k<=free.length;k++){
+      const found=pick(free,k);
+      if(found.length>0)return found;
     }
-    if(pairs.length>0)return pairs;
-    if(free.length===3&&free.reduce((s,id)=>s+BOATS[id].capacity,0)>=pax)return[free];
     return[];
   };
   const neededBoatsFor=(ds,pax)=>{
     const c=availCombosFor(ds,pax);
     return c.length?c[0].length:0;
   };
-  const maxBoatsNeeded=pendingDates.length>0?Math.max(...pendingDates.map(d=>neededBoatsFor(d,boatPax))):(boatPax>16?3:boatPax>9?2:1);
+  const maxBoatsNeeded=pendingDates.length>0?Math.max(...pendingDates.map(d=>neededBoatsFor(d,boatPax))):(boatPax>23?4:boatPax>16?3:boatPax>9?2:1);
   const togPending=(ds)=>setPendingDates(pd=>pd.includes(ds)?pd.filter(x=>x!==ds):[...pd,ds].sort());
   useEffect(()=>{
     if(pendingDates.some(d=>allBoatsBlocked.includes(d))){
@@ -644,28 +663,36 @@ function App(){
     if(boatPax>maxBoatPax)setBoatPax(Math.max(1,maxBoatPax));
   },[maxBoatPax,boatPax]);
 
-  const allDates=[...new Set([...(bf.dates.kichi||[]),...(bf.dates.bebada||[]),...(bf.dates.yamaha||[])])];
-  const NO_CAVA_BOATS=["bebada"];
+  const allDates=[...new Set([...(bf.dates.kichi||[]),...(bf.dates.bebada||[]),...(bf.dates.lukisea||[]),...(bf.dates.yamaha||[])])];
+  const NO_WIFI_BOATS=["lukisea"];
+  const NO_CAVA_BOATS=["bebada","lukisea"];
+  const wifiEligibleBoats=bf.boats.filter(bid=>!NO_WIFI_BOATS.includes(bid));
+  const wifiEligibleDates=[...new Set(wifiEligibleBoats.flatMap(bid=>bf.dates[bid]||[]))];
+  const wifiBoatNames=fmtBoatList(wifiEligibleBoats);
+  const wifiIneligBoats=bf.boats.filter(bid=>NO_WIFI_BOATS.includes(bid));
+  const wifiOnlyInelig=bf.boats.length>0&&wifiEligibleBoats.length===0;
+  const wifiMixedInelig=wifiIneligBoats.length>0&&wifiEligibleBoats.length>0;
   const cavaEligibleBoats=bf.boats.filter(bid=>!NO_CAVA_BOATS.includes(bid));
   const cavaEligibleDates=[...new Set(cavaEligibleBoats.flatMap(bid=>bf.dates[bid]||[]))];
   const cavaEligibleBoatDays=cavaEligibleBoats.reduce((s,bid)=>s+(bf.dates[bid]||[]).length,0);
-  const hasBebadaOnly=bf.boats.length>0&&cavaEligibleBoats.length===0;
-  const hasMixedBebada=bf.boats.includes("bebada")&&cavaEligibleBoats.length>0;
-  const cavaBoatNames=cavaEligibleBoats.map(id=>BOATS[id].name).join(" y ");
+  const cavaIneligBoats=bf.boats.filter(bid=>NO_CAVA_BOATS.includes(bid));
+  const cavaOnlyInelig=bf.boats.length>0&&cavaEligibleBoats.length===0;
+  const cavaMixedInelig=cavaIneligBoats.length>0&&cavaEligibleBoats.length>0;
+  const cavaBoatNames=fmtBoatList(cavaEligibleBoats);
   const wifiBlkDates=[...new Set([...NO_WIFI,...(gcBooked.wifi||[])])];
-  const wifiAvailDates=allDates.filter(d=>!wifiBlkDates.includes(d));
+  const wifiAvailDates=wifiEligibleDates.filter(d=>!wifiBlkDates.includes(d));
   const wifiPartial=wifiAvailDates.length>0&&wifiAvailDates.length<allDates.length;
-  const wifiUnavail=allDates.length>0&&wifiAvailDates.length===0;
-  const cavaUnavail=hasBebadaOnly;
+  const wifiUnavail=wifiOnlyInelig||(wifiEligibleDates.length>0&&wifiAvailDates.length===0);
+  const cavaUnavail=cavaOnlyInelig;
   const wifiRates=wifiAvailDates.map(d=>wifiPrice(d));
-  const wifiQty=wifiAvailDates.length||allDates.length;
-  const wifiTotal=wifiAvailDates.length>0?wifiRates.reduce((s,p)=>s+p,0):(allDates.length>0?allDates.reduce((s,d)=>s+wifiPrice(d),0):25);
+  const wifiQty=wifiAvailDates.length||wifiEligibleDates.length;
+  const wifiTotal=wifiAvailDates.length>0?wifiRates.reduce((s,p)=>s+p,0):(wifiEligibleDates.length>0?wifiEligibleDates.reduce((s,d)=>s+wifiPrice(d),0):25);
   const wifiMixedRates=wifiRates.length>1&&new Set(wifiRates).size>1;
-  const maxWifi=wifiRates.length>0?Math.max(...wifiRates):allDates.length>0?Math.max(...allDates.map(d=>wifiPrice(d))):25;
+  const maxWifi=wifiRates.length>0?Math.max(...wifiRates):wifiEligibleDates.length>0?Math.max(...wifiEligibleDates.map(d=>wifiPrice(d))):25;
   const cavaTotal=10*cavaEligibleBoatDays;
   const dynExtras=[
-    {id:"wifi",label:"WiFi Starlink",price:maxWifi,total:wifiTotal,mixedRates:wifiMixedRates,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}`:null},
-    {id:"cava",label:"Cava con Hielo",price:10,total:cavaTotal,mixedRates:false,icon:"🧊",qty:cavaEligibleBoatDays,note:hasMixedBebada?`Solo ${cavaBoatNames}`:null}
+    {id:"wifi",label:"WiFi Starlink",price:maxWifi,total:wifiTotal,mixedRates:wifiMixedRates,icon:"📶",qty:wifiQty,note:wifiPartial?`Solo ${wifiAvailDates.map(fmt).join(", ")}${wifiMixedInelig?` (${wifiBoatNames})`:""}`:(wifiMixedInelig?`Solo ${wifiBoatNames}`:null)},
+    {id:"cava",label:"Cava con Hielo",price:10,total:cavaTotal,mixedRates:false,icon:"🧊",qty:cavaEligibleBoatDays,note:cavaMixedInelig?`Solo ${cavaBoatNames}`:null}
   ];
   const activeExtras=bf.extras.filter(id=>!(id==="wifi"&&wifiUnavail)&&!(id==="cava"&&cavaUnavail));
   const boatTotal=bf.boats.reduce((s,bid)=>{const b=BOATS[bid];return s+(bf.dates[bid]||[]).reduce((ss,ds)=>{const pr=b.price(ds,bf.pax[bid]);return ss+(pr?pr.p:0);},0);},0);
@@ -819,7 +846,7 @@ function App(){
         <div style={{background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:11,padding:"11px 14px",marginBottom:24,textAlign:"left"}}>
           <p style={{fontSize:11,color:"#92400e",lineHeight:1.7}}>⚠️ Recuerda pagar el <strong>30% de anticipo (${lastDep} USD)</strong> para confirmar vía Zelle, Binance o pago móvil.</p>
         </div>
-        <button onClick={()=>{setDone(false);setPage("home");setMode(null);setAf({...AF0});setAptPax(2);setSelectedPromo(null);setExtraAptNights(0);setExtraBoatDates({kichi:[],bebada:[],yamaha:[]});setBf({...BF0,pax:{kichi:2,bebada:2,yamaha:2},dates:{kichi:[],bebada:[],yamaha:[]}});setNombre("");setTelefono("");setCedula("");setNotas("");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});}} style={{background:"linear-gradient(135deg,#0369a1,#0ea5e9)",color:"#fff",border:"none",borderRadius:50,padding:"13px 32px",fontSize:14,fontFamily:"Lato,sans-serif",fontWeight:900,cursor:"pointer"}}>Hacer otra reserva</button>
+        <button onClick={()=>{setDone(false);setPage("home");setMode(null);setAf({...AF0});setAptPax(2);setSelectedPromo(null);setExtraAptNights(0);setExtraBoatDates({kichi:[],bebada:[],lukisea:[],yamaha:[]});setBf({...BF0,pax:{kichi:2,bebada:2,lukisea:2,yamaha:2},dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]}});setNombre("");setTelefono("");setCedula("");setNotas("");setAptStep(0);setBoatStep(0);setBoatPax(2);setPendingDates([]);setDateBoatMap({});}} style={{background:"linear-gradient(135deg,#0369a1,#0ea5e9)",color:"#fff",border:"none",borderRadius:50,padding:"13px 32px",fontSize:14,fontFamily:"Lato,sans-serif",fontWeight:900,cursor:"pointer"}}>Hacer otra reserva</button>
       </div>
     </div>
   );
@@ -876,8 +903,8 @@ function App(){
             <img src={sm(IY)} width="480" height="360" loading="lazy" alt="Lancha Yamaha SX230 en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block",marginTop:2}}/>
             <div className="bc-body">
               <h3 className="bb" style={{fontSize:26,color:"#0f172a"}}>LANCHAS</h3>
-              <div style={{fontSize:11,color:"#94a3b8",fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Kichi (7 pax) · La Bebada (7 pax) · Yamaha SX230 (9 pax)</div>
-              <div className="bb" style={{fontSize:32,color:"#0369a1"}}>$160<span style={{fontFamily:"Lato,sans-serif",fontSize:12,color:"#94a3b8",fontWeight:400}}> USD/día · Kichi / La Bebada Temp. Baja</span></div>
+              <div style={{fontSize:11,color:"#94a3b8",fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Kichi (7) · La Bebada (7) · Luki Sea (7) · Yamaha SX230 (9)</div>
+              <div className="bb" style={{fontSize:32,color:"#0369a1"}}>$160<span style={{fontFamily:"Lato,sans-serif",fontSize:12,color:"#94a3b8",fontWeight:400}}> USD/día · Kichi / La Bebada / Luki Sea Temp. Baja</span></div>
               <div style={{fontSize:11,color:"#64748b",marginTop:2}}>Yamaha desde $260/día · Hasta 4 cayos</div>
               <div className="tags" style={{marginTop:10}}>
                 <a href="https://share.google/HGGOvNkPUME60DJV6" target="_blank" className="tag" style={{textDecoration:"none",color:"#0369a1"}}>📍 Ver ubicación en Maps</a>
@@ -903,7 +930,7 @@ function App(){
           <h2 className="bb sec-ttl">PROMOCIONES TEMPORADA BAJA</h2>
           <p style={{color:"#64748b",fontSize:13,marginTop:8,maxWidth:480,margin:"8px auto 0"}}>2 noches en el apartamento + 1 salida en lancha. Solo disponibles en temporada baja.</p>
         </div>
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:20,maxWidth:960,margin:"32px auto 0"}}>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:20,maxWidth:1120,margin:"32px auto 0"}}>
           {Object.values(PROMOS).map(pr=>(
             <div key={pr.id} style={{background:"#fff",borderRadius:18,overflow:"hidden",border:"2px solid #0ea5e9",boxShadow:"0 4px 24px rgba(14,165,233,.12)"}}>
               <div style={{background:"linear-gradient(135deg,#0c4a6e,#0369a1)",padding:"18px 22px"}}>
@@ -940,7 +967,7 @@ function App(){
       {/* ── INFO STRIP ── */}
       <div className="strip">
         <div className="strip-grid">
-          {[["🏠","7 personas","2 hab + mesanina"],["⛵","3 lanchas","Kichi\u00a07 · Bebada\u00a07 · Yamaha\u00a09"],["🏝","4 cayos","Por salida"],["💳","30% anticipo","Zelle · Binance · Pago\u00a0Móvil"],["🐾","Mascotas","Permitidas"]].map(([ic,t,s])=>(
+          {[["🏠","7 personas","2 hab + mesanina"],["⛵","4 lanchas","Kichi · Bebada · Luki\u00a0Sea · Yamaha"],["🏝","4 cayos","Por salida"],["💳","30% anticipo","Zelle · Binance · Pago\u00a0Móvil"],["🐾","Mascotas","Permitidas"]].map(([ic,t,s])=>(
             <div key={t}><div style={{fontSize:26,marginBottom:6}}>{ic}</div><div className="bb" style={{fontSize:17,color:"#fff",letterSpacing:.5}}>{t}</div><div style={{fontSize:11,color:"rgba(255,255,255,.6)",marginTop:3}}>{s}</div></div>
           ))}
         </div>
@@ -966,7 +993,7 @@ function App(){
             <p style={{color:"rgba(255,255,255,.65)",fontSize:13,marginTop:8,marginBottom:36}}>Elige una opción para comenzar</p>
             <div style={{display:"grid",gap:14}}>
               {[["apt","🏠","Solo Apartamento","Alojamiento en Tucacas, Morrocoy",["Desde $135/noche","7 personas","2 hab + Mesanina"]],
-                ["boat","⛵","Solo Lanchas","Salida a los cayos desde Marina Las Canoas",["Desde $160/día","Kichi 7 · La Bebada 7 · Yamaha 9","Hasta 4 cayos"]],
+                ["boat","⛵","Solo Lanchas","Salida a los cayos desde Marina Las Canoas",["Desde $160/día","Kichi · Bebada · Luki Sea · Yamaha","Hasta 4 cayos"]],
                 ["both","🏠+⛵","Apartamento + Lanchas","La experiencia completa de Morrocoy",["Todo en una reserva","Precio combinado","30% anticipo"]]
               ].map(([m,ic,title,sub,bullets])=>(
                 <div key={m} onClick={()=>goBook(m)} style={{background:"rgba(255,255,255,.08)",border:"1.5px solid rgba(255,255,255,.15)",borderRadius:16,padding:"20px 24px",cursor:"pointer",transition:"all .2s",textAlign:"left",display:"flex",alignItems:"center",gap:16}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,.15)"} onMouseLeave={e=>e.currentTarget.style.background="rgba(255,255,255,.08)"}>
@@ -1110,7 +1137,7 @@ function App(){
                         {mode==="both"?(
                           <button className="btn-next" disabled={nights<aptMinStay||aptRangeBlocked||!!aptBlock} onClick={()=>{
                               track("apt_dates_confirmed",{nights,checkin:af.checkin,checkout:af.checkout});
-                              const syncedPax={kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)};
+                              const syncedPax={kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),lukisea:Math.min(BOATS.lukisea.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)};
                               setBf(f=>({
                                 ...f,
                                 boats:activePromo?(f.boats.includes(activePromo.boat)?f.boats:[activePromo.boat]):f.boats,
@@ -1143,8 +1170,8 @@ function App(){
                           </div>
                         </div>
                       </div>
-                      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:18}}>
-                        {[{name:"Kichi",price:"desde $160/día",cap:"7 pax"},{name:"La Bebada",price:"desde $160/día",cap:"7 pax"},{name:"Yamaha SX230",price:"desde $260/día",cap:"9 pax"}].map(b=>(
+                      <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:8,marginBottom:18}}>
+                        {[{name:"Kichi",price:"desde $160/día",cap:"7 pax"},{name:"La Bebada",price:"desde $160/día",cap:"7 pax"},{name:"Luki Sea",price:"desde $160/día",cap:"7 pax"},{name:"Yamaha SX230",price:"desde $260/día",cap:"9 pax"}].map(b=>(
                           <div key={b.name} style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:12,padding:"10px 8px",textAlign:"center"}}>
                             <div className="bb" style={{fontSize:16,color:"#0f172a"}}>{b.name}</div>
                             <div style={{fontSize:10,color:"#0369a1",fontWeight:700,marginTop:2}}>{b.price}</div>
@@ -1154,7 +1181,7 @@ function App(){
                       </div>
                       <div style={{display:"grid",gap:10}}>
                         <button onClick={()=>{
-                            setBf(f=>({...f,pax:{kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)}}));
+                            setBf(f=>({...f,pax:{kichi:Math.min(BOATS.kichi.capacity,aptPax),bebada:Math.min(BOATS.bebada.capacity,aptPax),lukisea:Math.min(BOATS.lukisea.capacity,aptPax),yamaha:Math.min(BOATS.yamaha.capacity,aptPax)}}));
                             setMode("both");setAptStep(1);
                           }} style={{width:"100%",padding:"16px",borderRadius:14,border:"none",background:"linear-gradient(135deg,#0284c7,#0ea5e9)",color:"#fff",fontFamily:"Lato,sans-serif",fontWeight:900,fontSize:15,cursor:"pointer",boxShadow:"0 6px 20px rgba(14,165,233,.35)"}}>
                           ⛵ Sí, quiero agregar una lancha
@@ -1236,7 +1263,7 @@ function App(){
                   {/* Boat selection */}
                   <label className="lbl">Selecciona las lanchas</label>
                   {activePromo&&<div style={{background:"#fffbeb",border:"1.5px solid #fde68a",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:11,color:"#92400e"}}>⚠️ La {activePromo.name} incluye solo la <strong>{BOATS[activePromo.boat].name}</strong>. Puedes agregar otra lancha a precio regular.</div>}
-                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10,marginBottom:16}}>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:10,marginBottom:16}}>
                     {Object.values(BOATS).map(b=>{
                       const on=bf.boats.includes(b.id);
                       const isPromoBoat=activePromo&&b.id===activePromo.boat;
@@ -1257,11 +1284,12 @@ function App(){
                           {isPromoBoat&&<div style={{position:"absolute",top:8,left:8,zIndex:2,background:"#0ea5e9",color:"#fff",fontSize:9,fontWeight:900,padding:"2px 7px",borderRadius:50,letterSpacing:.5}}>PROMO</div>}
                           <div style={{position:"relative"}}>
                             <img src={sm(b.img)} alt={b.name}/>
-                            <button onClick={(e)=>{e.stopPropagation();setBoatGal(b.id);}} style={{position:"absolute",left:6,bottom:6,background:"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 7px",fontSize:9,fontWeight:700,cursor:"pointer"}}>📷 {BOAT_PHOTOS[b.id].length}</button>
+                            <button onClick={(e)=>{e.stopPropagation();setBoatGal(b.id);}} style={{position:"absolute",left:6,bottom:6,background:b.refPhoto?"rgba(217,119,6,.9)":"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 7px",fontSize:9,fontWeight:700,cursor:"pointer"}}>{b.refPhoto?"📷 Foto ref.":`📷 ${BOAT_PHOTOS[b.id].length}`}</button>
                           </div>
                           <div className="bsel-body">
                             <div className="bb" style={{fontSize:16,color:"#0f172a"}}>{b.name}</div>
                             <div style={{fontSize:9,color:"#94a3b8",fontWeight:700,letterSpacing:.5}}>{b.capacity} pax máx</div>
+                            {b.note&&<div style={{fontSize:9,color:"#d97706",fontWeight:700,marginTop:2}}>🔇 {b.note}</div>}
                             {aptStayDays.length>0&&(
                               <div style={{fontSize:9,fontWeight:700,marginTop:3,color:freeStayCount>0?"#15803d":"#dc2626"}}>
                                 {freeStayCount>0?`✓ Libre ${freeStayCount}/${aptStayDays.length} días de tu estadía`:"Ocupada en tu estadía"}
@@ -1360,7 +1388,7 @@ function App(){
                         )}
                         {singleDate&&singleBoats.length===BOAT_IDS.length&&(
                           <div style={{background:"#f0fdf4",border:"1.5px solid #bbf7d0",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#166534"}}>
-                            🚤 Todas las lanchas disponibles ({fmtBoatList(singleBoats)}) · hasta <strong>{maxBoatPax} personas</strong> combinando las 3 lanchas.
+                            🚤 Todas las lanchas disponibles ({fmtBoatList(singleBoats)}) · hasta <strong>{maxBoatPax} personas</strong> combinando las {BOAT_IDS.length} lanchas.
                           </div>
                         )}
                         {pendingDates.length>1&&(
@@ -1394,14 +1422,9 @@ function App(){
                             )}
                           </div>
                         )}
-                        {maxBoatsNeeded===2&&(
+                        {maxBoatsNeeded>=2&&(
                           <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#0c4a6e"}}>
-                            🚤🚤 Para <strong>{boatPax} personas</strong> te ofrecemos alquilar <strong>2 lanchas juntas</strong> el mismo día. En el siguiente paso podrás elegir la combinación disponible.
-                          </div>
-                        )}
-                        {maxBoatsNeeded===3&&(
-                          <div style={{background:"#f0f9ff",border:"1.5px solid #bae6fd",borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:11,color:"#0c4a6e"}}>
-                            🚤🚤🚤 Para <strong>{boatPax} personas</strong> se requieren <strong>las 3 lanchas juntas</strong> (KICHI + LA BEBADA + YAMAHA SX230) el mismo día.
+                            {"🚤".repeat(Math.min(maxBoatsNeeded,4))} Para <strong>{boatPax} personas</strong> te ofrecemos alquilar <strong>{maxBoatsNeeded} lanchas juntas</strong> el mismo día. En el siguiente paso podrás elegir la combinación disponible.
                           </div>
                         )}
                         <div style={{display:"flex",justifyContent:"space-between",marginTop:8}}>
@@ -1412,7 +1435,7 @@ function App(){
                     );
                   })()}
 
-                  {/* Boat step 2: asignar lancha(s) por día (boat-only, soporta 1, 2 o 3 lanchas) */}
+                  {/* Boat step 2: asignar lancha(s) por día (boat-only, soporta 1 a 4 lanchas) */}
                   {boatStep===2&&mode==="boat"&&(()=>{
                     const needsMultiBoat=pendingDates.some(ds=>singleFitsFor(ds,boatPax).length===0);
                     if(needsMultiBoat){
@@ -1436,8 +1459,8 @@ function App(){
                       };
                       const allOk=pendingDates.every(ds=>selectedComboFor(ds));
                       const confirmCombo=()=>{
-                        const nextDates={kichi:[],bebada:[],yamaha:[]};
-                        const nextPax={kichi:2,bebada:2,yamaha:2};
+                        const nextDates={kichi:[],bebada:[],lukisea:[],yamaha:[]};
+                        const nextPax={kichi:2,bebada:2,lukisea:2,yamaha:2};
                         pendingDates.forEach(ds=>{
                           const combo=selectedComboFor(ds);if(!combo)return;
                           const splits=splitPaxAcross(combo,boatPax);
@@ -1453,18 +1476,19 @@ function App(){
                       return(
                         <div>
                           {boatGal&&<BoatViewer boatId={boatGal} start={0} onClose={()=>setBoatGal(null)}/>}
-                          <div className="ftitle bb">{maxBoatsNeeded===3?"Tus 3 lanchas juntas":"Elige tus lanchas"}</div>
+                          <div className="ftitle bb">{maxBoatsNeeded===BOAT_IDS.length?`Tus ${BOAT_IDS.length} lanchas juntas`:"Elige tus lanchas"}</div>
                           <div className="fsub">{boatPax} personas · selecciona la combinación disponible para cada día</div>
-                          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6,marginTop:12}}>
+                          <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:6,marginTop:12}}>
                             {Object.values(BOATS).map(b=>(
                               <div key={b.id} style={{border:"1.5px solid #bae6fd",borderRadius:10,overflow:"hidden",background:"#f0f9ff"}}>
                                 <div style={{position:"relative"}}>
                                   <img src={sm(b.img)} alt={b.name} style={{width:"100%",height:68,objectFit:"cover",display:"block"}}/>
-                                  <button onClick={()=>setBoatGal(b.id)} style={{position:"absolute",left:4,bottom:4,background:"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 6px",fontSize:9,fontWeight:700,cursor:"pointer"}}>📷 {BOAT_PHOTOS[b.id].length}</button>
+                                  <button onClick={()=>setBoatGal(b.id)} style={{position:"absolute",left:4,bottom:4,background:b.refPhoto?"rgba(217,119,6,.9)":"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 6px",fontSize:9,fontWeight:700,cursor:"pointer"}}>{b.refPhoto?"📷 Foto ref.":`📷 ${BOAT_PHOTOS[b.id].length}`}</button>
                                 </div>
                                 <div style={{padding:"6px 6px"}}>
                                   <div style={{fontWeight:700,fontSize:11,color:"#0f172a"}}>{b.name}</div>
                                   <div style={{fontSize:9,color:"#64748b"}}>{b.capacity} pax máx</div>
+                                  {b.note&&<div style={{fontSize:9,color:"#d97706",fontWeight:700,marginTop:1}}>🔇 {b.note}</div>}
                                 </div>
                               </div>
                             ))}
@@ -1503,7 +1527,7 @@ function App(){
                             })}
                           </div>
                           <div style={{display:"flex",justifyContent:"space-between",marginTop:14}}>
-                            <button className="btn-back" onClick={()=>{setDateBoatMap({});setBf(f=>({...f,boats:[],dates:{kichi:[],bebada:[],yamaha:[]}}));setBoatStep(1);}}>← Atrás</button>
+                            <button className="btn-back" onClick={()=>{setDateBoatMap({});setBf(f=>({...f,boats:[],dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]}}));setBoatStep(1);}}>← Atrás</button>
                             <button className="btn-next" disabled={!allOk} onClick={confirmCombo}>Siguiente →</button>
                           </div>
                         </div>
@@ -1517,7 +1541,7 @@ function App(){
                     };
                     const allAssigned=pendingDates.every(d=>Boolean(effectiveBoatFor(d)));
                     const confirmStep2=()=>{
-                      const nextDates={kichi:[],bebada:[],yamaha:[]};
+                      const nextDates={kichi:[],bebada:[],lukisea:[],yamaha:[]};
                       const nextPax={};
                       BOAT_IDS.forEach(id=>{
                         const dsList=pendingDates.filter(d=>effectiveBoatFor(d)===id);
@@ -1543,7 +1567,7 @@ function App(){
                                 <span>{fmt(ds)} <span style={{fontSize:10,color:SC[getSeason(ds)],fontWeight:700}}>· {SL[getSeason(ds)]}</span></span>
                                 {fitsCount===1&&<span style={{fontSize:10,background:"#e0f2fe",color:"#0369a1",borderRadius:50,padding:"2px 8px",fontWeight:700}}>✓ Única disponible</span>}
                               </div>
-                              <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:0}}>
+                              <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:0}}>
                                 {Object.values(BOATS).map((b,bi)=>{
                                   const fits=b.capacity>=boatPax;
                                   const isBooked=blkByBoat[b.id].includes(ds);
@@ -1553,15 +1577,16 @@ function App(){
                                   return(
                                     <div key={b.id}
                                       onClick={()=>avail&&setDateBoatMap(m=>({...m,[ds]:b.id}))}
-                                      style={{cursor:avail?"pointer":"not-allowed",opacity:avail?1:.4,background:sel?"#e0f2fe":"#fff",borderLeft:bi>0?"1px solid #e2e8f0":"none",display:"flex",flexDirection:"column",position:"relative"}}>
+                                      style={{cursor:avail?"pointer":"not-allowed",opacity:avail?1:.4,background:sel?"#e0f2fe":"#fff",borderLeft:bi%2===1?"1px solid #e2e8f0":"none",borderTop:bi>=2?"1px solid #e2e8f0":"none",display:"flex",flexDirection:"column",position:"relative"}}>
                                       {sel&&<div style={{position:"absolute",top:5,right:5,zIndex:2,width:18,height:18,borderRadius:"50%",background:"#0ea5e9",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700}}>✓</div>}
                                       <div style={{position:"relative"}}>
                                         <img src={sm(b.img)} alt={b.name} style={{width:"100%",height:76,objectFit:"cover",display:"block",filter:avail?"none":"grayscale(1)"}}/>
-                                        <button onClick={(e)=>{e.stopPropagation();setBoatGal(b.id);}} style={{position:"absolute",left:4,bottom:4,background:"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 6px",fontSize:9,fontWeight:700,cursor:"pointer"}}>📷 {BOAT_PHOTOS[b.id].length}</button>
+                                        <button onClick={(e)=>{e.stopPropagation();setBoatGal(b.id);}} style={{position:"absolute",left:4,bottom:4,background:b.refPhoto?"rgba(217,119,6,.9)":"rgba(0,0,0,.65)",color:"#fff",border:"none",borderRadius:50,padding:"2px 6px",fontSize:9,fontWeight:700,cursor:"pointer"}}>{b.refPhoto?"📷 Foto ref.":`📷 ${BOAT_PHOTOS[b.id].length}`}</button>
                                       </div>
-                                      <div style={{padding:"7px 7px",display:"flex",flexDirection:"column",gap:2}}>
+                                      <div style={{padding:"7px 8px",display:"flex",flexDirection:"column",gap:2}}>
                                         <div style={{fontWeight:700,fontSize:11,color:"#0f172a"}}>{b.name}</div>
                                         <div style={{fontSize:9,color:"#94a3b8"}}>{b.capacity} pax máx</div>
+                                        {b.note&&<div style={{fontSize:9,color:"#d97706",fontWeight:700}}>🔇 {b.note}</div>}
                                         {avail&&pr?<div style={{fontWeight:900,fontSize:14,color:"#0369a1"}}>${pr.p}</div>:<div style={{fontSize:9,color:"#ef4444",fontWeight:700}}>{isBooked?"No disponible":`Máx. ${b.capacity} pax`}</div>}
                                       </div>
                                     </div>
@@ -1572,7 +1597,7 @@ function App(){
                           );})}
                         </div>
                         <div style={{display:"flex",justifyContent:"space-between",marginTop:14}}>
-                          <button className="btn-back" onClick={()=>{setDateBoatMap({});setBf(f=>({...f,boats:[],dates:{kichi:[],bebada:[],yamaha:[]}}));setBoatStep(1);}}>← Atrás</button>
+                          <button className="btn-back" onClick={()=>{setDateBoatMap({});setBf(f=>({...f,boats:[],dates:{kichi:[],bebada:[],lukisea:[],yamaha:[]}}));setBoatStep(1);}}>← Atrás</button>
                           <button className="btn-next" disabled={!allAssigned} onClick={confirmStep2}>Siguiente →</button>
                         </div>
                       </div>
@@ -1656,12 +1681,12 @@ function App(){
                   {((boatStep===4&&mode==="boat")||(boatStep===2&&mode==="both"))&&(
                     <div>
                       <div className="ftitle bb">Servicios adicionales</div>
-                      <div className="fsub">{hasBebadaOnly?"WiFi Starlink disponible. Por ahora La Bebada no cuenta con cava con hielo.":hasMixedBebada?`WiFi Starlink disponible para todas las lanchas; cava con hielo solo para ${cavaBoatNames}.`:"Opcionales para las lanchas."}</div>
+                      <div className="fsub">{wifiOnlyInelig&&cavaOnlyInelig?`Por ahora ${fmtBoatList(bf.boats)} no cuenta con WiFi Starlink ni cava con hielo.`:cavaOnlyInelig?`WiFi Starlink disponible. Por ahora ${fmtBoatList(cavaIneligBoats)} no cuenta con cava con hielo.`:(wifiMixedInelig||cavaMixedInelig)?`Opcionales disponibles según lancha (${wifiMixedInelig?`Starlink solo en ${wifiBoatNames}`:"Starlink en todas"}; ${cavaMixedInelig?`cava solo en ${cavaBoatNames}`:"cava en todas"}).`:"Opcionales para las lanchas."}</div>
                       <div className="ext-row" style={{marginTop:12}}>
                         {dynExtras.map(e=>{const unavail=(e.id==="wifi"&&wifiUnavail)||(e.id==="cava"&&cavaUnavail),on=!unavail&&bf.extras.includes(e.id);return(
                           <div key={e.id} className={`ext-item${on?" on":""}${unavail?" dis":""}`} style={{cursor:unavail?"not-allowed":"pointer",position:"relative"}} onClick={()=>!unavail&&togExt(e.id)}>
                             {unavail&&<div style={{position:"absolute",top:5,right:7,fontSize:9,color:"#ef4444",fontWeight:700}}>NO DISPONIBLE</div>}
-                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{unavail?(e.id==="cava"?"No disponible en La Bebada":"No disponible en esta fecha"):e.mixedRates?`$${e.total} (${e.qty} días · tarifas según fecha)`:`$${e.price}×${e.qty} ${e.id==="cava"&&cavaEligibleBoatDays>cavaEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
+                            <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e.icon}</span><div><div style={{fontSize:12,fontWeight:700,color:"#0f172a"}}>{e.label}</div><div style={{fontSize:10,color:"#94a3b8"}}>{unavail?(e.id==="cava"?`No disponible en ${fmtBoatList(cavaIneligBoats)}`:(wifiOnlyInelig?`No disponible en ${fmtBoatList(wifiIneligBoats)}`:"No disponible en esta fecha")):e.mixedRates?`$${e.total} (${e.qty} días · tarifas según fecha)`:`$${e.price}×${e.qty} ${e.id==="cava"&&cavaEligibleBoatDays>cavaEligibleDates.length?(e.qty!==1?"cavas (1 por lancha)":"cava"):(e.qty!==1?"días":"día")}`}</div>{!unavail&&e.note&&<div style={{fontSize:10,color:"#d97706",fontWeight:700,marginTop:1}}>{e.note}</div>}</div></div>
                             <div style={{width:20,height:20,borderRadius:"50%",border:`2px solid ${on?"#0ea5e9":"#e2e8f0"}`,background:on?"#0ea5e9":"transparent",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:"#fff",flexShrink:0}}>{on&&"✓"}</div>
                           </div>
                         );})}

@@ -600,6 +600,7 @@ function classifyCalendarEvents(items) {
   const sets = {
     kichi: new Set(),
     bebada: new Set(),
+    lukisea: new Set(),
     yamaha: new Set(),
     apt: new Set(),
     wifi: new Set(),
@@ -621,8 +622,9 @@ function classifyCalendarEvents(items) {
     const hasApto = /apto\s*5h|apartamento\s*(el\s*poblado\s*)?5h|poblado\s*5h|\breserva\s+5h\b/i.test(title);
     const hasKichi = /kichi/i.test(title);
     const hasBebada = /bebada/i.test(title);
+    const hasLukisea = /luki\s*sea/i.test(title);
     const hasYamaha = /yamaha|sx\s*230/i.test(title);
-    const hasBoat = hasKichi || hasBebada || hasYamaha;
+    const hasBoat = hasKichi || hasBebada || hasLukisea || hasYamaha;
 
     const wifiScope = hasBoat ? `${title}\n${desc}` : title;
     const mentionsStarlink = /starlink/i.test(wifiScope);
@@ -641,6 +643,7 @@ function classifyCalendarEvents(items) {
       for (let i = 0; i < 60 && cur <= endD; i++) {
         if (hasKichi) sets.kichi.add(cur);
         if (hasBebada) sets.bebada.add(cur);
+        if (hasLukisea) sets.lukisea.add(cur);
         if (hasYamaha) sets.yamaha.add(cur);
         if (hasWifi) sets.wifi.add(cur);
         cur = addDaysYmd(cur, 1);
@@ -660,6 +663,7 @@ function classifyCalendarEvents(items) {
   return {
     kichi: [...sets.kichi].sort(),
     bebada: [...sets.bebada].sort(),
+    lukisea: [...sets.lukisea].sort(),
     yamaha: [...sets.yamaha].sort(),
     apt: [...sets.apt].sort(),
     wifi: [...sets.wifi].sort(),
