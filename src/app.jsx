@@ -1,12 +1,12 @@
 const {useState,useRef,useEffect}=React;
 const WA="584148255103";
-const IK="/img/kichi.webp",IB="/img/bebada.webp",IY="/img/yamaha.webp",IH="/img/hero.webp",IL="/img/logo.webp";
+const IK="/img/kichi.webp",IB="/img/bebada.webp",ILS="/img/lukisea.webp",IY="/img/yamaha.webp",IH="/img/hero.webp",IL="/img/logo.webp";
 const IA1="/img/apartamento-portada.webp";
 const sm=u=>u.replace(/\.webp$/,"-sm.webp"); // 480px thumbnail of each photo
 const BOAT_PHOTOS={
   kichi:["/img/kichi.webp","/img/kichi-2.webp","/img/kichi-3.webp"],
   bebada:["/img/bebada.webp","/img/bebada-2.webp","/img/bebada-3.webp","/img/bebada-4.webp","/img/bebada-5.webp","/img/bebada-6.webp"],
-  lukisea:["/img/kichi.webp"],
+  lukisea:["/img/lukisea.webp","/img/lukisea-2.webp","/img/lukisea-3.webp","/img/lukisea-4.webp","/img/lukisea-5.webp","/img/lukisea-6.webp"],
   yamaha:["/img/yamaha.webp","/img/yamaha-1.webp","/img/yamaha-2.webp","/img/yamaha-3.webp","/img/yamaha-4.webp"],
 };
 const AP1="/img/apartamento-01.webp";
@@ -93,7 +93,7 @@ const BOATS={
   bebada:{id:"bebada",name:"LA BEBADA",subtitle:"Lancha Deportiva",capacity:7,img:IB,
     features:["7 pasajeros","Marino","Salvavidas","Toldo","Equipo de sonido"],
     price:(d,pax)=>{if(!d)return null;const sp=boatSpecial(d);if(sp&&sp[2].bebada!=null)return{p:sp[2].bebada,l:sp[2].l};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
-  lukisea:{id:"lukisea",name:"LUKI SEA",subtitle:"Lancha Clásica",capacity:7,img:IK,refPhoto:true,note:"Sin música por ahora",
+  lukisea:{id:"lukisea",name:"LUKI SEA",subtitle:"Lancha Clásica",capacity:7,img:ILS,note:"Sin música por ahora",
     features:["7 pasajeros","Marino","Salvavidas","Toldo","Sin sonido por ahora"],
     price:(d,pax)=>{if(!d)return null;const sp=boatSpecial(d);if(sp&&sp[2].lukisea!=null)return{p:sp[2].lukisea,l:sp[2].l};const s=getSeason(d),w=[0,5,6].includes(new Date(d+"T12:00:00").getDay());if(s==="peak")return{p:300,l:"Temp. Alta"};if(s==="mid"){const ex=(pax||2)>=7?20:0;return{p:(w?200:160)+ex,l:"Temp. Media",ex};}return{p:w?200:160,l:w?"Vie–Dom":"Lun–Jue"};}},
   yamaha:{id:"yamaha",name:"YAMAHA SX230",subtitle:"High Output · Twin Engine",capacity:9,img:IY,
@@ -899,8 +899,9 @@ function App(){
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2}}>
               <img src={sm(IK)} width="480" height="640" loading="lazy" alt="Lancha Kichi para paseos a los cayos de Morrocoy" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
               <img src={sm(IB)} width="480" height="640" loading="lazy" alt="Lancha La Bebada en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
+              <img src={sm(ILS)} width="480" height="640" loading="lazy" alt="Lancha Luki Sea en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
+              <img src={sm(IY)} width="480" height="360" loading="lazy" alt="Lancha Yamaha SX230 en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block"}}/>
             </div>
-            <img src={sm(IY)} width="480" height="360" loading="lazy" alt="Lancha Yamaha SX230 en Morrocoy, Tucacas" style={{width:"100%",height:130,objectFit:"cover",display:"block",marginTop:2}}/>
             <div className="bc-body">
               <h3 className="bb" style={{fontSize:26,color:"#0f172a"}}>LANCHAS</h3>
               <div style={{fontSize:11,color:"#94a3b8",fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Kichi (7) · La Bebada (7) · Luki Sea (7) · Yamaha SX230 (9)</div>
@@ -1159,10 +1160,11 @@ function App(){
                     <div>
                       <div style={{borderRadius:16,overflow:"hidden",marginBottom:18,position:"relative"}}>
                         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:2}}>
-                          <img src={sm(IK)} alt="Lancha Kichi en Morrocoy" style={{width:"100%",height:105,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
-                          <img src={sm(IB)} alt="Lancha La Bebada en Morrocoy" style={{width:"100%",height:105,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
+                          <img src={sm(IK)} alt="Lancha Kichi en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
+                          <img src={sm(IB)} alt="Lancha La Bebada en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.6)"}}/>
+                          <img src={sm(ILS)} alt="Lancha Luki Sea en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.55)"}}/>
+                          <img src={sm(IY)} alt="Lancha Yamaha SX230 en Morrocoy" style={{width:"100%",height:125,objectFit:"cover",display:"block",filter:"brightness(.5)"}}/>
                         </div>
-                        <img src={sm(IY)} alt="Lancha Yamaha SX230 en Morrocoy" style={{width:"100%",height:155,objectFit:"cover",display:"block",filter:"brightness(.5)",marginTop:2}}/>
                         <div style={{position:"absolute",inset:0,background:"linear-gradient(to bottom,transparent 40%,rgba(6,40,80,.92))",display:"flex",alignItems:"flex-end",padding:"16px 18px"}}>
                           <div>
                             <div className="bb" style={{fontSize:24,color:"#fff",lineHeight:1.05,letterSpacing:.5}}>¿TE VAS SIN CONOCER LOS CAYOS?</div>
