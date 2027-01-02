@@ -1111,3 +1111,99 @@ export function simulateGroupReparto(ordered, movements, repartoMovs, conv) {
     hasThirdParty: tpCount > 0,
   };
 }
+
+export const CASH_CUSTODIANS = [
+  { id: 'rafael', accId: 'cash_rafael', label: 'Sr. Rafael', role: 'Apartamento 5H' },
+  { id: 'richard', accId: 'cash_richard', label: 'Richard', role: 'Lanchas' },
+  { id: 'thomas', accId: 'cash_thomas', label: 'Thomas', role: 'En mano' },
+];
+
+const CASH_ACC_TO_ID = Object.fromEntries(CASH_CUSTODIANS.map((c) => [c.accId, c.id]));
+export const CASH_ACC_LABELS = Object.fromEntries(CASH_CUSTODIANS.map((c) => [c.accId, `Efectivo · ${c.label}`]));
+
+/** Custodio por defecto de un movimiento en efectivo: Apto 5H → Sr. Rafael, Lanchas → Richard. */
+export function defaultCashCustodian(mv) {
+  if (mv?.cashHolder && CASH_CUSTODIANS.some((c) => c.id === mv.cashHolder)) return mv.cashHolder;
+  return mv?.unit === 'apto5h' ? 'rafael' : 'richard';
+}
+
+/**
+ * Desglosa el saldo total de Efectivo (desde REPARTO.start) por quién tiene físicamente el dinero:
+ * Sr. Rafael (Apartamento 5H), Richard (Lanchas) y Thomas (En mano), incluyendo entregas entre ellos.
+ */
+export function computeCashCustodians(movements, repartoMovs = []) {
+  const balances = { rafael: 0, richard: 0, thomas: 0 };
+  const entries = { rafael: [], richard: [], thomas: [] };
+
+  const events = [
+    ...movements
+      .filter((mv) => inReparto(mv) && mv.method === 'efectivo')
+      .map((mv) => ({ kind: 'mv', date: mv.date || '', ms: createdMs(mv), mv })),
+    ...repartoMovs
+      .filter(
+        (t) =>
+          (t.fecha || '') >= REPARTO.start &&
+          (t.de === 'efectivo' || t.a === 'efectivo' || t.de in CASH_ACC_TO_ID || t.a in CASH_ACC_TO_ID)
+      )
+      .map((t) => ({ kind: 'tr', date: t.fecha || '', ms: createdMs(t), t })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.ms - b.ms);
+
+  for (const ev of events) {
+    if (ev.kind === 'mv') {
+      const mv = ev.mv;
+      const amt = Number(mv.amount || 0);
+      if (!(amt > 0)) continue;
+      const holder = defaultCashCustodian(mv);
+      const signed = mv.type === 'income' ? amt : -amt;
+      balances[holder] = r2(balances[holder] + signed);
+      entries[holder].push({
+        id: mv.id,
+        date: mv.date,
+        amount: signed,
+        label: mv.description || (mv.type === 'income' ? 'Cobro en efectivo' : 'Gasto en efectivo'),
+        kind: mv.type,
+      });
+    } else {
+      const t = ev.t;
+      const amt = Number(t.monto || 0);
+      if (!(amt > 0)) continue;
+      const fromHolder =
+        CASH_ACC_TO_ID[t.de] || (t.de === 'efectivo' ? (t.cashHolder in balances ? t.cashHolder : 'richard') : null);
+      const toHolder =
+        CASH_ACC_TO_ID[t.a] || (t.a === 'efectivo' ? (t.cashHolder in balances ? t.cashHolder : 'thomas') : null);
+
+      if (fromHolder) {
+        balances[fromHolder] = r2(balances[fromHolder] - amt);
+        const toName = toHolder ? CASH_CUSTODIANS.find((c) => c.id === toHolder)?.label : t.a;
+        entries[fromHolder].push({
+          id: t.id + '_out',
+          date: t.fecha,
+          amount: -amt,
+          label: t.nota || `Entrega a ${toName}`,
+          kind: 'transfer',
+          trId: t.id,
+        });
+      }
+      if (toHolder) {
+        balances[toHolder] = r2(balances[toHolder] + amt);
+        const fromName = fromHolder ? CASH_CUSTODIANS.find((c) => c.id === fromHolder)?.label : t.de;
+        entries[toHolder].push({
+          id: t.id + '_in',
+          date: t.fecha,
+          amount: amt,
+          label: t.nota || `Recibido de ${fromName}`,
+          kind: 'transfer',
+          trId: t.id,
+        });
+      }
+    }
+  }
+
+  for (const c of CASH_CUSTODIANS) {
+    entries[c.id].reverse();
+  }
+
+  const total = r2(balances.rafael + balances.richard + balances.thomas);
+  return { balances, total, entries };
+}
+

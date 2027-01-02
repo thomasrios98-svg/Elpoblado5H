@@ -21,6 +21,9 @@ import {
   BINANCE_BUY_FEE_PCT,
   binanceBuyRate,
   bsConversion,
+  CASH_ACC_LABELS,
+  CASH_CUSTODIANS,
+  computeCashCustodians,
   computeReparto,
   evaluateScheduledPayments,
   fetchParaleloRate,
@@ -33,6 +36,7 @@ import {
 
 const SEC_LABEL = Object.fromEntries(REPARTO_SECTIONS.map((s) => [s.id, s.label]));
 const ACC_SEC = Object.fromEntries(REPARTO_ACCOUNTS.map((a) => [a.id, a.sec]));
+const ALL_ACCOUNT_LABELS = { ...REPARTO_ACCOUNT_LABELS, ...CASH_ACC_LABELS };
 
 function Move({ acc, amount, why, loan }) {
   return (
@@ -667,8 +671,19 @@ export default function Reparto() {
     nota: '',
     reponer: false,
     fromPendingZelle: false,
+    cashHolder: 'richard',
   });
   const [mvMsg, setMvMsg] = useState('');
+  const [showHandoff, setShowHandoff] = useState(false);
+  const [expandedCustodian, setExpandedCustodian] = useState(null);
+  const [handoff, setHandoff] = useState({
+    de: 'cash_rafael',
+    a: 'cash_thomas',
+    monto: '',
+    fecha: todayISO(),
+    nota: '',
+  });
+  const [handoffMsg, setHandoffMsg] = useState('');
   const [rates, setRates] = useState({});
   const [doneMsg, setDoneMsg] = useState('');
   const [splitMethods, setSplitMethods] = useState({});
@@ -959,9 +974,15 @@ export default function Reparto() {
     return { bofa6614, bofa4962, total: r2(bofa6614 + bofa4962) };
   }, [pendingZelle, zellePreMovedPool]);
 
+  const cashCustodians = useMemo(
+    () => computeCashCustodians(movements, repartoMovs),
+    [movements, repartoMovs]
+  );
+
   const canReponer = mv.de !== REPARTO_AJUSTE && ACC_SEC[mv.de] && ACC_SEC[mv.a] && ACC_SEC[mv.de] !== ACC_SEC[mv.a];
   const canFromPendingZelle =
     pendingZelle.length > 0 && (mv.de === 'bofa6614' || mv.de === 'bofa4962');
+  const involvesEfectivo = mv.de === 'efectivo' || mv.a === 'efectivo';
 
   async function handleMove(e) {
     e.preventDefault();
@@ -980,11 +1001,36 @@ export default function Reparto() {
         payload.fromPendingZelle = true;
         payload.pendingZelleApplied = false;
       }
+      if (involvesEfectivo && mv.cashHolder) {
+        payload.cashHolder = mv.cashHolder;
+      }
       await addRepartoMov(payload);
       setMv((m) => ({ ...m, monto: '', nota: '', reponer: false, fromPendingZelle: false }));
       setMvMsg('Anotado.');
     } catch (err) {
       setMvMsg('No se pudo anotar: ' + err.message);
+    }
+  }
+
+  async function handleHandoff(e) {
+    e.preventDefault();
+    const monto = Number(handoff.monto);
+    if (!(monto > 0) || handoff.de === handoff.a) return;
+    const fromLabel = CASH_CUSTODIANS.find((c) => c.accId === handoff.de)?.label || handoff.de;
+    const toLabel = CASH_CUSTODIANS.find((c) => c.accId === handoff.a)?.label || handoff.a;
+    try {
+      await addRepartoMov({
+        fecha: handoff.fecha,
+        de: handoff.de,
+        a: handoff.a,
+        monto: Number(monto.toFixed(2)),
+        reponer: false,
+        nota: handoff.nota.trim() || `Entrega de efectivo: ${fromLabel} → ${toLabel}`,
+      });
+      setHandoff((h) => ({ ...h, monto: '', nota: '' }));
+      setHandoffMsg('Entrega registrada.');
+    } catch (err) {
+      setHandoffMsg('No se pudo registrar: ' + err.message);
     }
   }
 
@@ -1126,6 +1172,24 @@ export default function Reparto() {
                         </span>
                       </div>
                     )}
+                    {a.id === 'efectivo' && (
+                      <>
+                        <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                          <span>↳ Sr. Rafael (Apto 5H)</span>
+                          <span>{formatMoney(cashCustodians.balances.rafael)}</span>
+                        </div>
+                        <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                          <span>↳ Richard (Lanchas)</span>
+                          <span>{formatMoney(cashCustodians.balances.richard)}</span>
+                        </div>
+                        {Math.abs(cashCustodians.balances.thomas) >= 0.01 && (
+                          <div className="rep-acc" style={{ fontSize: 11.5, opacity: 0.85 }}>
+                            <span>↳ Thomas (En mano)</span>
+                            <span>{formatMoney(cashCustodians.balances.thomas)}</span>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 ))}
                 {s.id === 'pre' && (
@@ -1241,6 +1305,139 @@ export default function Reparto() {
         </div>
       </div>
 
+      <div className="card">
+        <div
+          className="section-title"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+        >
+          <span>Efectivo en mano · {formatMoney(cashCustodians.total)}</span>
+          <button
+            type="button"
+            className="btn secondary small"
+            onClick={() => {
+              setShowHandoff((s) => !s);
+              setHandoffMsg('');
+            }}
+          >
+            {showHandoff ? 'Cerrar entrega' : 'Registrar entrega'}
+          </button>
+        </div>
+        <p className="text-muted" style={{ fontSize: 12.5, marginTop: -4, marginBottom: 6 }}>
+          Efectivo del <strong>Apartamento 5H</strong> va automático con <strong>Sr. Rafael</strong> y efectivo de{' '}
+          <strong>Lanchas</strong> con <strong>Richard</strong>. Cuando te entreguen efectivo (o se lo pasen entre ellos), anótalo en{' '}
+          <em>Registrar entrega</em>.
+        </p>
+        <div className="cash-grid">
+          {CASH_CUSTODIANS.map((c) => {
+            const bal = cashCustodians.balances[c.id] || 0;
+            const list = cashCustodians.entries[c.id] || [];
+            const isOpen = expandedCustodian === c.id;
+            return (
+              <div key={c.id} className="cash-tile">
+                <div className="cash-tile-head">
+                  <strong>{c.label}</strong>
+                  <span className="cash-tile-role">{c.role}</span>
+                </div>
+                <div className="cash-tile-amt">{formatMoney(bal)}</div>
+                {list.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn secondary small"
+                    style={{ justifySelf: 'start' }}
+                    onClick={() => setExpandedCustodian(isOpen ? null : c.id)}
+                  >
+                    {isOpen ? 'Ocultar detalle' : `Ver movimientos (${list.length})`}
+                  </button>
+                )}
+                {isOpen && (
+                  <div className="cash-list">
+                    {list.slice(0, 12).map((item) => (
+                      <div key={item.id} className="cash-row" title={item.label}>
+                        <span>
+                          {formatDate(item.date)} · {item.label}
+                        </span>
+                        <span style={{ color: item.amount >= 0 ? 'var(--income)' : 'var(--expense)' }}>
+                          {item.amount >= 0 ? '+' : '-'}
+                          {formatMoney(Math.abs(item.amount))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {showHandoff && (
+          <form className="cash-handoff" onSubmit={handleHandoff}>
+            <div className="form-grid">
+              <div className="field">
+                <label>Quién entrega</label>
+                <select value={handoff.de} onChange={(e) => setHandoff({ ...handoff, de: e.target.value })}>
+                  {CASH_CUSTODIANS.map((c) => (
+                    <option key={c.accId} value={c.accId}>
+                      {c.label} ({c.role}) · {formatMoney(cashCustodians.balances[c.id] || 0)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Quién recibe</label>
+                <select value={handoff.a} onChange={(e) => setHandoff({ ...handoff, a: e.target.value })}>
+                  {CASH_CUSTODIANS.map((c) => (
+                    <option key={c.accId} value={c.accId}>
+                      {c.label} ({c.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Monto (USD)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={handoff.monto}
+                  onChange={(e) => setHandoff({ ...handoff, monto: e.target.value })}
+                  placeholder="0.00"
+                />
+              </div>
+              <div className="field">
+                <label>Fecha</label>
+                <input
+                  type="date"
+                  value={handoff.fecha}
+                  onChange={(e) => setHandoff({ ...handoff, fecha: e.target.value })}
+                />
+              </div>
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label>Nota (opcional)</label>
+                <input
+                  type="text"
+                  value={handoff.nota}
+                  onChange={(e) => setHandoff({ ...handoff, nota: e.target.value })}
+                  placeholder="Ej: Sr. Rafael me entregó efectivo de Kimberly"
+                />
+              </div>
+            </div>
+            {handoff.de === handoff.a && (
+              <p style={{ color: 'var(--expense)', fontSize: 13 }}>Elige dos personas distintas.</p>
+            )}
+            <div className="btn-row" style={{ marginTop: 10 }}>
+              <button
+                type="submit"
+                className="btn small"
+                disabled={!(Number(handoff.monto) > 0) || handoff.de === handoff.a}
+              >
+                Guardar entrega
+              </button>
+              {handoffMsg && <span className="text-muted" style={{ fontSize: 13 }}>{handoffMsg}</span>}
+            </div>
+          </form>
+        )}
+      </div>
+
       <form className="card" onSubmit={handleMove}>
         <div className="section-title">Moví plata entre cuentas</div>
         <p className="text-muted" style={{ fontSize: 13, marginTop: -6 }}>
@@ -1273,6 +1470,18 @@ export default function Reparto() {
             <label>Fecha</label>
             <input type="date" value={mv.fecha} onChange={(e) => setMv({ ...mv, fecha: e.target.value })} />
           </div>
+          {involvesEfectivo && (
+            <div className="field" style={{ gridColumn: '1 / -1' }}>
+              <label>{mv.de === 'efectivo' ? '¿De quién salió el efectivo?' : '¿Quién recibió el efectivo?'}</label>
+              <select value={mv.cashHolder} onChange={(e) => setMv({ ...mv, cashHolder: e.target.value })}>
+                {CASH_CUSTODIANS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({c.role}) · {formatMoney(cashCustodians.balances[c.id] || 0)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field" style={{ gridColumn: '1 / -1' }}>
             <label>Nota (opcional)</label>
             <input type="text" value={mv.nota} onChange={(e) => setMv({ ...mv, nota: e.target.value })} />
@@ -1341,7 +1550,7 @@ export default function Reparto() {
                             <span className="badge income">Entró</span> {row.i.mv.description}
                             {!row.i.mv.repartido && row.i.mv.method !== 'efectivo' && <span className="badge general" style={{ marginLeft: 6 }}>Por repartir</span>}
                           </td>
-                          <td>{Object.entries(row.i.asign).map(([k, v]) => `${REPARTO_ACCOUNT_LABELS[k]} ${formatMoney(v)}`).join(' · ')}</td>
+                          <td>{Object.entries(row.i.asign).map(([k, v]) => `${ALL_ACCOUNT_LABELS[k] || k} ${formatMoney(v)}`).join(' · ')}</td>
                           <td>{formatMoney(row.i.mv.amount)}</td>
                           <td></td>
                         </>
@@ -1349,7 +1558,7 @@ export default function Reparto() {
                       {row.kind === 'out' && (
                         <>
                           <td><span className="badge expense">Salió</span> {row.x.mv.description}</td>
-                          <td>{REPARTO_ACCOUNT_LABELS[row.x.acc]} ({SEC_LABEL[ACC_SEC[row.x.acc]]})</td>
+                          <td>{ALL_ACCOUNT_LABELS[row.x.acc] || row.x.acc} ({SEC_LABEL[ACC_SEC[row.x.acc]]})</td>
                           <td>{formatMoney(row.x.mv.amount)}</td>
                           <td></td>
                         </>
@@ -1358,15 +1567,17 @@ export default function Reparto() {
                         <>
                           <td>
                             <span className="badge general">
-                              {row.t.de === REPARTO_AJUSTE || row.t.a === REPARTO_AJUSTE
-                                ? 'Ajuste'
-                                : row.t.reponer
-                                  ? 'Préstamo interno'
-                                  : 'Movió'}
+                              {row.t.de in CASH_ACC_LABELS || row.t.a in CASH_ACC_LABELS
+                                ? 'Entrega efectivo'
+                                : row.t.de === REPARTO_AJUSTE || row.t.a === REPARTO_AJUSTE
+                                  ? 'Ajuste'
+                                  : row.t.reponer
+                                    ? 'Préstamo interno'
+                                    : 'Movió'}
                             </span>{' '}
                             {row.t.nota || ''}
                           </td>
-                          <td>{REPARTO_ACCOUNT_LABELS[row.t.de]} → {REPARTO_ACCOUNT_LABELS[row.t.a]}</td>
+                          <td>{ALL_ACCOUNT_LABELS[row.t.de] || row.t.de} → {ALL_ACCOUNT_LABELS[row.t.a] || row.t.a}</td>
                           <td>{formatMoney(row.t.monto)}</td>
                           <td><button className="btn danger small" onClick={() => handleDeleteMove(row.t.id)}>Borrar</button></td>
                         </>
